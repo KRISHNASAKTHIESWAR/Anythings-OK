@@ -49,37 +49,15 @@ This means both specific and broad questions get good answers.
 
 ### Ollama models
 
-Pull the models used by the system:
+One multimodal model handles extraction, summaries, chat and image description:
 
 ```bash
-# For graph extraction (entity/relationship parsing)
-ollama pull phi3
-
-# For querying and community summarization
-ollama pull qwen3
-
-# For image description (ingesting images)
-ollama pull qwen3-vl:4b
+ollama pull qwen3.5:9b
 ```
 
-> **Note**: The code references `phi3-small-ctx` and `qwen3-small-ctx` — these are custom Modelfile variants with reduced context windows for speed. You can either create them (see below) or edit the model names in `graphdb/graph_extract.py` and `graphdb/model.py` to use the stock model names.
-
-<details>
-<summary>Creating custom Modelfiles (optional, for slow hardware)</summary>
-
-```bash
-# phi3-small-ctx
-echo 'FROM phi3
-PARAMETER num_ctx 2048' > Modelfile.phi3
-ollama create phi3-small-ctx -f Modelfile.phi3
-
-# qwen3-small-ctx
-echo 'FROM qwen3
-PARAMETER num_ctx 2048' > Modelfile.qwen3
-ollama create qwen3-small-ctx -f Modelfile.qwen3
-```
-
-</details>
+Models are set in `.env` (see `.env.example`): `EXTRACT_MODEL`, `CHAT_MODEL`, `VISION_MODEL`,
+plus `OLLAMA_NUM_CTX` (default 8192) and `CHAT_THINK` (let the model reason before answering; slower).
+On machines with less memory, `qwen3.5:4b` is a lighter drop-in.
 
 ## Install
 

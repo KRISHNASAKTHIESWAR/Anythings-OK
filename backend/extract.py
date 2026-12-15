@@ -13,37 +13,14 @@ from typing import List, Dict
 logger = logging.getLogger(__name__)
 
 
-def _ollama_chat(model: str, messages: list, timeout: int = 120) -> str:
-    """Direct Ollama API call — no LlamaIndex dependency."""
-    resp = requests.post(
-        "http://localhost:11434/api/chat",
-        json={"model": model, "messages": messages, "stream": False},
-        timeout=timeout,
-    )
-    resp.raise_for_status()
-    return resp.json()["message"]["content"]
-
-
 def _ollama_vision(model: str, prompt: str, image_path: str, timeout: int = 180) -> str:
     """Ollama vision call with base64 image."""
     import base64
+    from graphdb.llm import chat
 
     with open(image_path, "rb") as f:
         img_b64 = base64.b64encode(f.read()).decode("utf-8")
-
-    resp = requests.post(
-        "http://localhost:11434/api/chat",
-        json={
-            "model": model,
-            "messages": [
-                {"role": "user", "content": prompt, "images": [img_b64]}
-            ],
-            "stream": False,
-        },
-        timeout=timeout,
-    )
-    resp.raise_for_status()
-    return resp.json()["message"]["content"]
+    return chat(model, prompt, images=[img_b64], timeout=timeout)
 
 
 # ── Extractors ──────────────────────────────────────────────────────
@@ -55,7 +32,8 @@ def extract_image(path: str) -> List[Dict]:
         "If it contains readable text, reproduce it exactly.\n"
         "If it has diagrams, tables, or charts, describe their structure."
     )
-    text = _ollama_vision("qwen3-vl:4b", prompt, path)
+    from graphdb.llm import VISION_MODEL
+    text = _ollama_vision(VISION_MODEL, prompt, path)
     return [{"text": text.strip(), "source": path, "type": "image"}]
 
 
