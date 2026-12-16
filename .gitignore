@@ -3,3 +3,8 @@
 /__pycache__/
 *.pyc
 *.pyo
+
+# API uploads (temporary) and frontend build
+/uploads/
+frontend/node_modules/
+frontend/dist/

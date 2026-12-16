@@ -94,6 +94,20 @@ Commands inside the CLI:
 - `clear` — wipe the entire graph
 - `exit` — quit
 
+### Web interface
+
+Upload files, chat with streaming answers, and explore the knowledge graph in the browser:
+
+```bash
+# terminal 1: API (from the project root)
+uv run uvicorn api.main:app --reload --port 8000
+
+# terminal 2: frontend (needs pnpm)
+cd frontend
+pnpm install
+pnpm dev        # open http://localhost:5173
+```
+
 ### Example session
 
 ![alt text](image-1.png)
@@ -108,6 +122,9 @@ Anythings-OK/
 ├── cli/
 │   ├── load.py             # Document ingestion CLI
 │   └── main.py             # Interactive chat CLI
+├── api/
+│   └── main.py             # FastAPI server for the web interface
+├── frontend/               # React + Vite web interface (pnpm)
 ├── graphdb/
 │   ├── model.py            # Neo4j graph database manager
 │   ├── graph_extract.py    # LLM-based entity/relationship extraction
