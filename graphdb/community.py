@@ -5,8 +5,9 @@ This is the key GraphRAG innovation — hierarchical communities
 with LLM-generated summaries at each level.
 """
 
+import hashlib
 import logging
-from typing import List, Dict
+from typing import Dict, List, Optional
 
 import networkx as nx
 from graphdb.llm import CHAT_MODEL, chat
@@ -35,6 +36,16 @@ def build_networkx_graph(entities: List[Dict], relationships: List[Dict]) -> nx.
     return G
 
 
+# Fixed seed so the same graph always gives the same communities (and IDs).
+SEED = 42
+
+
+def community_id(members: List[str]) -> str:
+    """Stable ID from the member set: the same members always get the same ID."""
+    digest = hashlib.sha1("\n".join(sorted(members)).encode("utf-8")).hexdigest()
+    return f"comm_{digest[:12]}"
+
+
 def detect_communities(G: nx.Graph, resolution: float = 1.0) -> Dict[int, List[str]]:
     """
     Run community detection.
@@ -57,6 +68,7 @@ def detect_communities(G: nx.Graph, resolution: float = 1.0) -> Dict[int, List[s
             ig_graph,
             leidenalg.RBConfigurationVertexPartition,
             resolution_parameter=resolution,
+            seed=SEED,
         )
 
         communities = {}
@@ -73,7 +85,7 @@ def detect_communities(G: nx.Graph, resolution: float = 1.0) -> Dict[int, List[s
         logger.warning("[COMMUNITY] leidenalg not found, falling back to Louvain")
 
         from networkx.algorithms.community import louvain_communities
-        partitions = louvain_communities(G, resolution=resolution)
+        partitions = louvain_communities(G, resolution=resolution, seed=SEED)
 
         communities = {}
         for comm_id, members in enumerate(partitions):
@@ -130,14 +142,31 @@ def summarize_communities(
     communities: Dict[int, List[str]],
     G: nx.Graph,
     model: str = CHAT_MODEL,
+    cached: Optional[Dict[str, str]] = None,
 ) -> List[Dict]:
     """
     Generate LLM summaries for each community.
+    `cached` maps community IDs to existing summaries; a community whose member
+    set is unchanged keeps its summary instead of calling the LLM again.
     Returns list of community dicts ready for Neo4j storage.
     """
     results = []
+    cached = cached or {}
+    reused = 0
 
     for comm_id, members in communities.items():
+        cid = community_id(members)
+        if cid in cached:
+            reused += 1
+            results.append({
+                "community_id": cid,
+                "level": 0,
+                "members": members,
+                "member_count": len(members),
+                "summary": cached[cid],
+            })
+            continue
+
         logger.info(f"[COMMUNITY] Summarizing community {comm_id} ({len(members)} members)")
 
         context = _build_community_context(members, G)
@@ -158,14 +187,14 @@ def summarize_communities(
             summary = f"Community of {len(members)} entities: {', '.join(members[:5])}"
 
         results.append({
-            "community_id": f"comm_{comm_id}",
+            "community_id": cid,
             "level": 0,
             "members": members,
             "member_count": len(members),
             "summary": summary[:500],
         })
 
-    logger.info(f"[COMMUNITY] Generated {len(results)} community summaries")
+    logger.info(f"[COMMUNITY] {len(results)} communities: {len(results) - reused} summarized, {reused} reused")
     return results
 
 
@@ -174,6 +203,7 @@ def run_community_detection(
     relationships: List[Dict],
     summary_model: str = CHAT_MODEL,
     resolution: float = 1.0,
+    cached: Optional[Dict[str, str]] = None,
 ) -> List[Dict]:
     """
     Full pipeline: build graph → detect communities → summarize.
@@ -191,4 +221,23 @@ def run_community_detection(
         logger.info("[COMMUNITY] No communities found")
         return []
 
-    return summarize_communities(communities, G, summary_model)
+    return summarize_communities(communities, G, summary_model, cached)
+
+
+def rebuild_communities(summary_model: str = CHAT_MODEL, resolution: float = 1.0) -> int:
+    """
+    Re-run community detection over the whole graph and replace the stored
+    communities. Run after adding or deleting documents: detecting communities
+    per file would miss links between files and overwrite earlier summaries.
+    Returns the number of communities stored.
+    """
+    from graphdb.model import graphdb
+
+    graph = graphdb.get_graph_for_communities()
+    cached = {c["id"]: c["summary"] for c in graphdb.get_community_summaries() if c.get("summary")}
+    communities = run_community_detection(
+        graph["entities"], graph["relationships"],
+        summary_model=summary_model, resolution=resolution, cached=cached,
+    )
+    graphdb.replace_communities(communities)
+    return len(communities)

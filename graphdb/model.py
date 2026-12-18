@@ -128,6 +128,23 @@ class GraphDB:
 
         logger.info(f"[GraphDB] Communities stored and linked")
 
+    def replace_communities(self, communities: List[Dict]):
+        """
+        Make the stored communities exactly `communities`: drop every community
+        not in the list and every old membership link, then store the new set.
+        """
+        keep = [c["community_id"] for c in communities]
+        with self.driver.session() as s:
+            s.run("""
+                MATCH (c:Community)
+                WHERE NOT c.community_id IN $keep
+                DETACH DELETE c
+            """, keep=keep)
+            s.run("MATCH (:Entity)-[r:BELONGS_TO]->(:Community) DELETE r")
+        if communities:
+            self.store_communities(communities)
+        logger.info(f"[GraphDB] Communities replaced: {len(communities)} kept/stored")
+
     # ── Read operations ─────────────────────────────────────────────
 
     def get_entity_neighborhood(self, entity_name: str, hops: int = 2) -> Dict:
@@ -256,6 +273,22 @@ class GraphDB:
             rels = [dict(r) for r in s.run(rel_query)]
         return {"entities": entities, "relationships": rels}
 
+    def get_graph_for_communities(self) -> Dict:
+        """Whole entity graph with descriptions, for community detection and summaries."""
+        entity_query = """
+        MATCH (e:Entity)
+        RETURN e.name AS name, e.type AS type, e.description AS description
+        """
+        rel_query = """
+        MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
+        RETURN a.name AS source, b.name AS target, r.relation AS relation,
+               r.description AS description
+        """
+        with self.driver.session() as s:
+            entities = [dict(r) for r in s.run(entity_query)]
+            rels = [dict(r) for r in s.run(rel_query)]
+        return {"entities": entities, "relationships": rels}
+
     # ── Management ──────────────────────────────────────────────────
 
     def list_documents(self) -> List[Dict]:
@@ -269,7 +302,10 @@ class GraphDB:
             return [dict(r) for r in s.run(query)]
 
     def delete_document(self, doc_id: str):
-        """Delete all chunks, orphaned entities, and communities for a document."""
+        """
+        Delete all chunks, orphaned entities, and empty communities for a document.
+        Call graphdb.community.rebuild_communities() afterwards to refresh summaries.
+        """
         logger.info(f"[GraphDB] Deleting document: {doc_id}")
         with self.driver.session() as s:
             # Delete chunks

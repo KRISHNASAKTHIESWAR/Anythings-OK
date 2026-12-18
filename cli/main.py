@@ -60,7 +60,10 @@ def main():
             doc_id = input("  doc_id: ").strip()
             if doc_id:
                 graphdb.delete_document(doc_id)
-                print("  Deleted.\n")
+                print("  Deleted. Refreshing community summaries...")
+                from graphdb.community import rebuild_communities
+                rebuild_communities()
+                print("  Done.\n")
 
         elif cmd == "stats":
             s = graphdb.stats()

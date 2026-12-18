@@ -23,6 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from graphdb.community import rebuild_communities
 from graphdb.ingest import ingest_file
 from graphdb.llm import CHAT_MODEL, EXTRACT_MODEL, VISION_MODEL
 from graphdb.model import graphdb
@@ -105,7 +106,16 @@ def delete_document(doc_id: str):
         graphdb.delete_document(doc_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    # Refresh community summaries in the background, queued behind any running ingest.
+    ingest_pool.submit(_rebuild_communities_safely)
     return {"status": "deleted", "doc_id": doc_id}
+
+
+def _rebuild_communities_safely() -> None:
+    try:
+        rebuild_communities()
+    except Exception:
+        logger.exception("[API] Community rebuild after delete failed")
 
 
 @app.get("/api/stats")

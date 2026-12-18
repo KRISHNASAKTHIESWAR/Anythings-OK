@@ -9,7 +9,7 @@ import logging
 from backend.extract import extract
 from backend.chunker import chunk_documents
 from graphdb.graph_extract import extract_graph_from_chunks
-from graphdb.community import run_community_detection
+from graphdb.community import rebuild_communities
 from graphdb.llm import CHAT_MODEL, EXTRACT_MODEL
 from graphdb.model import graphdb
 
@@ -65,14 +65,11 @@ def ingest_file(
     graphdb.store_entities(entities)
     graphdb.store_relationships(relationships)
 
-    # 6. Community detection and summarization
+    # 6. Community detection over the whole graph, so communities span documents
     logger.info("[INGEST] Step 6: Community detection...")
-    communities = run_community_detection(
-        entities, relationships, summary_model=summary_model
-    )
-    if communities:
-        graphdb.store_communities(communities)
-        logger.info(f"[INGEST] {len(communities)} communities stored")
+    count = rebuild_communities(summary_model=summary_model)
+    if count:
+        logger.info(f"[INGEST] {count} communities stored")
     else:
         logger.info("[INGEST] No communities detected (graph may be too sparse)")
 
