@@ -1,0 +1,25 @@
+.app {
+  display: flex;
+  height: 100vh;
+  padding: 16px;
+  gap: 16px;
+  overflow: hidden;
+  background: var(--bg-page);
+}
+
+/* Sidebar slide animation */
+.sidebar-wrapper {
+  transition: width 0.25s ease, min-width 0.25s ease, opacity 0.25s ease;
+  overflow: hidden;
+}
+.sidebar-wrapper.open {
+  width: 280px;
+  min-width: 280px;
+  opacity: 1;
+}
+.sidebar-wrapper.closed {
+  width: 0;
+  min-width: 0;
+  opacity: 0;
+  padding: 0;
+}

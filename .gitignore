@@ -1,5 +1,31 @@
-.venv
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist/
+
+# Environment and secrets
 .env
-/__pycache__/
-*.pyc
-*.pyo
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Node.js / Vite
+web/node_modules/
+web/dist/
+web/.vite/
+
+# OS files
+.DS_Store
+Thumbs.db

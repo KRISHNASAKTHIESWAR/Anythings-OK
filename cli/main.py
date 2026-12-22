@@ -20,7 +20,7 @@ def main():
     from graphdb.retriever import retrieve_and_answer
 
     print("\n" + "=" * 50)
-    print("  GraphRAG Chat")
+    print("  Anything's OK")
     print("=" * 50)
 
     stats = graphdb.stats()

@@ -91,7 +91,99 @@ uv sync
 
 ## Usage
 
+### Quick start
+
+Make sure these services are running first:
+
+- Neo4j locally
+- Ollama locally
+- The required models are pulled (`phi3`, `qwen3`, `qwen3-vl:4b`)
+
+Then install the project dependencies:
+
+```bash
+git clone https://github.com/adithyaa-s/Anythings-OK
+cd Anythings-OK
+uv sync
+cd web
+npm install
+```
+
+### Run the backend API
+
+From the project root:
+
+```bash
+python api.py
+```
+
+On Windows PowerShell, use the project's virtual environment directly:
+
+```powershell
+cd C:\path\to\Anythings-OK
+.\.venv\Scripts\python.exe api.py
+```
+
+The backend requires Neo4j and Ollama to be running first. Start them in
+separate terminals (or start them from their desktop applications):
+
+```powershell
+# Ollama (skip this if the Ollama desktop app is already running)
+ollama serve
+
+# Neo4j Desktop 2 database
+# Replace <dbms-id> with the folder name inside .Neo4jDesktop2\Data\dbmss.
+& "$env:USERPROFILE\.Neo4jDesktop2\Data\dbmss\<dbms-id>\bin\neo4j.bat" console
+```
+
+You can confirm that all three services are listening with:
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 7687,11434,8000
+```
+
+- Neo4j Bolt: `localhost:7687`
+- Ollama: `localhost:11434`
+- Backend API: `localhost:8000`
+
+This starts the FastAPI backend on:
+
+- http://localhost:8000
+
+The API exposes upload and chat endpoints used by the website:
+
+- `POST /api/upload`
+- `GET /api/jobs/{job_id}`
+- `POST /api/chat`
+- `GET /api/documents`
+- `GET /api/stats`
+
+### Run the website
+
+Open a second terminal, then run:
+
+```bash
+cd web
+npm run dev
+```
+
+This starts the Vite frontend on:
+
+- http://localhost:3000
+
+The frontend is configured to proxy `/api` requests to the backend at `http://localhost:8000`, so the website expects the API to already be running.
+
+If you want a production build instead:
+
+```bash
+cd web
+npm run build
+npm run preview -- --host 0.0.0.0
+```
+
 ### Load a document
+
+Once the backend is running, upload a file from the website or run the ingestion CLI directly:
 
 ```bash
 python cli/load.py "path/to/file.pdf"
@@ -104,9 +196,17 @@ Supported formats:
 
 ### Chat with your data
 
+CLI:
+
 ```bash
 python cli/main.py
 ```
+
+Website:
+
+- Start the API and Vite frontend
+- Open http://localhost:3000
+- Upload a document and ask questions in the chat
 
 Commands inside the CLI:
 - `chat` — ask questions about your documents
@@ -118,7 +218,13 @@ Commands inside the CLI:
 
 ### Example session
 
-![alt text](image-1.png)
+#CLI
+
+![alt text](assets/image.png)
+
+#Web
+
+
 
 ## Project structure
 
