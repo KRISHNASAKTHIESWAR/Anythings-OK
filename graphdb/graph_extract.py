@@ -1,7 +1,7 @@
 """
 graphdb/graph_extract.py
 Entity and relationship extraction using direct Ollama calls.
-Structured prompts designed for small models (phi3, qwen3 etc).
+Structured prompts designed for small local models; the model is set by EXTRACT_MODEL in .env.
 """
 
 import json
@@ -9,11 +9,9 @@ import re
 import logging
 from typing import List, Dict, Tuple
 
-import requests
+from graphdb.llm import EXTRACT_MODEL, chat
 
 logger = logging.getLogger(__name__)
-
-OLLAMA_URL = "http://localhost:11434/api/chat"
 
 # ── Extraction prompt ───────────────────────────────────────────────
 # Key design choices for small models:
@@ -62,19 +60,8 @@ Output JSON only:"""
 
 
 def _call_ollama(model: str, prompt: str, timeout: int = 300) -> str:
-    """Raw Ollama chat call."""
-    resp = requests.post(
-        OLLAMA_URL,
-        json={
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": False,
-            "options": {"temperature": 0, "num_ctx": 2048},
-        },
-        timeout=timeout,
-    )
-    resp.raise_for_status()
-    return resp.json()["message"]["content"]
+    """Ollama chat call constrained to JSON output."""
+    return chat(model, prompt, fmt="json", timeout=timeout)
 
 
 def _parse_json_response(raw: str) -> Dict:
@@ -115,7 +102,7 @@ def _normalize_entity_name(name: str) -> str:
 
 def extract_graph_from_chunk(
     text: str,
-    model: str = "phi3-small-ctx",
+    model: str = EXTRACT_MODEL,
     max_retries: int = 2,
 ) -> Dict:
     """
@@ -123,8 +110,8 @@ def extract_graph_from_chunk(
     Returns normalized, deduplicated results.
     Retries on JSON parse failure with a shorter input.
     """
-    # Limit input to ~800 chars to leave room for prompt + output in 2048 ctx
-    chunk_text = text[:800]
+    # Chunks are ~300 tokens; cap input so prompt + output fit comfortably in NUM_CTX
+    chunk_text = text[:4000]
 
     for attempt in range(max_retries + 1):
         prompt = EXTRACT_PROMPT.format(text=chunk_text)
@@ -189,7 +176,7 @@ def extract_graph_from_chunk(
 
 def extract_graph_from_chunks(
     chunks: List[Dict],
-    model: str = "phi3-small-ctx",
+    model: str = EXTRACT_MODEL,
 ) -> Tuple[List[Dict], List[Dict]]:
     """
     Extract entities and relationships from all chunks.

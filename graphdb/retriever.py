@@ -7,52 +7,13 @@ global search (community summaries).
 import logging
 from typing import List, Dict, Optional
 
-import requests
-
+from graphdb.llm import CHAT_MODEL, CHAT_THINK, chat, chat_stream
 from graphdb.model import graphdb
 
 logger = logging.getLogger(__name__)
 
-OLLAMA_URL = "http://localhost:11434/api/chat"
-
-
 def _call_ollama(model: str, prompt: str, timeout: int = 300) -> str:
-    resp = requests.post(
-        OLLAMA_URL,
-        json={
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": False,
-            "options": {"temperature": 0, "num_ctx": 2048},
-        },
-        timeout=timeout,
-    )
-    resp.raise_for_status()
-    return resp.json()["message"]["content"]
-
-
-def _call_ollama_stream(model: str, prompt: str, timeout: int = 300):
-    """Streaming version for chat responses."""
-    resp = requests.post(
-        OLLAMA_URL,
-        json={
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": True,
-            "options": {"temperature": 0.1, "num_ctx": 2048},
-        },
-        timeout=timeout,
-        stream=True,
-    )
-    resp.raise_for_status()
-    import json
-    for line in resp.iter_lines():
-        if line:
-            data = json.loads(line)
-            if "message" in data and "content" in data["message"]:
-                yield data["message"]["content"]
-            if data.get("done", False):
-                break
+    return chat(model, prompt, timeout=timeout)
 
 
 # ── Entity extraction from query ────────────────────────────────────
@@ -64,7 +25,7 @@ Question: {query}
 Entities:"""
 
 
-def extract_query_entities(query: str, model: str = "qwen3-small-ctx") -> List[str]:
+def extract_query_entities(query: str, model: str = CHAT_MODEL) -> List[str]:
     """Extract entity names from a user query."""
     prompt = ENTITY_EXTRACT_PROMPT.format(query=query)
     try:
@@ -174,7 +135,7 @@ Answer based on the context above:"""
 
 def retrieve_and_answer(
     query: str,
-    model: str = "qwen3-small-ctx",
+    model: str = CHAT_MODEL,
     stream: bool = True,
     hops: int = 2,
 ):
@@ -211,14 +172,14 @@ def retrieve_and_answer(
         logger.warning("[RETRIEVE] No context found for query")
 
     # Truncate if too long for model context window
-    if len(full_context) > 4000:
-        full_context = full_context[:4000] + "\n... (truncated)"
+    if len(full_context) > 16000:
+        full_context = full_context[:16000] + "\n... (truncated)"
 
     prompt = ANSWER_PROMPT.format(context=full_context, query=query)
     logger.debug(f"[RETRIEVE] Final prompt: {len(prompt)} chars")
 
     # Step 5: Answer
     if stream:
-        return _call_ollama_stream(model, prompt)
+        return chat_stream(model, prompt, think=CHAT_THINK)
     else:
-        return _call_ollama(model, prompt)
+        return chat(model, prompt, temperature=0.1, think=CHAT_THINK)

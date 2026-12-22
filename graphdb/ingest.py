@@ -10,6 +10,7 @@ from backend.extract import extract
 from backend.chunker import chunk_documents
 from graphdb.graph_extract import extract_graph_from_chunks
 from graphdb.community import run_community_detection
+from graphdb.llm import CHAT_MODEL, EXTRACT_MODEL
 from graphdb.model import graphdb
 
 logger = logging.getLogger(__name__)
@@ -17,8 +18,8 @@ logger = logging.getLogger(__name__)
 
 def ingest_file(
     file_path: str,
-    extract_model: str = "phi3-small-ctx",
-    summary_model: str = "qwen3-small-ctx",
+    extract_model: str = EXTRACT_MODEL,
+    summary_model: str = CHAT_MODEL,
     chunk_size: int = 300,
     chunk_overlap: int = 50,
 ) -> str:

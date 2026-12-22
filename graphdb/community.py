@@ -9,26 +9,12 @@ import logging
 from typing import List, Dict
 
 import networkx as nx
-import requests
+from graphdb.llm import CHAT_MODEL, chat
 
 logger = logging.getLogger(__name__)
 
-OLLAMA_URL = "http://localhost:11434/api/chat"
-
-
 def _call_ollama(model: str, prompt: str, timeout: int = 300) -> str:
-    resp = requests.post(
-        OLLAMA_URL,
-        json={
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": False,
-            "options": {"temperature": 0, "num_ctx": 2048},
-        },
-        timeout=timeout,
-    )
-    resp.raise_for_status()
-    return resp.json()["message"]["content"]
+    return chat(model, prompt, timeout=timeout)
 
 
 def build_networkx_graph(entities: List[Dict], relationships: List[Dict]) -> nx.Graph:
@@ -143,7 +129,7 @@ Write a concise summary:"""
 def summarize_communities(
     communities: Dict[int, List[str]],
     G: nx.Graph,
-    model: str = "qwen3-small-ctx",
+    model: str = CHAT_MODEL,
 ) -> List[Dict]:
     """
     Generate LLM summaries for each community.
@@ -157,8 +143,8 @@ def summarize_communities(
         context = _build_community_context(members, G)
 
         # Truncate context if too long for the model
-        if len(context) > 3000:
-            context = context[:3000] + "\n... (truncated)"
+        if len(context) > 12000:
+            context = context[:12000] + "\n... (truncated)"
 
         try:
             prompt = SUMMARY_PROMPT.format(context=context)
@@ -186,7 +172,7 @@ def summarize_communities(
 def run_community_detection(
     entities: List[Dict],
     relationships: List[Dict],
-    summary_model: str = "qwen3-small-ctx",
+    summary_model: str = CHAT_MODEL,
     resolution: float = 1.0,
 ) -> List[Dict]:
     """
