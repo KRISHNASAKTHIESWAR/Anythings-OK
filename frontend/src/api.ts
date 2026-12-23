@@ -33,6 +33,26 @@ export interface UploadJob {
   finished: number | null
 }
 
+export interface SessionSummary {
+  id: string
+  title: string
+  parent_session_id: string | null
+  created_at: number
+  updated_at: number
+  message_count: number
+}
+
+export interface StoredMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  status: 'streaming' | 'done' | 'error' | 'stopped'
+}
+
+export interface SessionDetail extends Omit<SessionSummary, 'message_count'> {
+  messages: StoredMessage[]
+}
+
 export interface GraphData {
   entities: { name: string; type: string | null }[]
   relationships: { source: string; target: string; relation: string | null }[]
@@ -60,6 +80,16 @@ export const api = {
   deleteDocument: (docId: string) =>
     request<{ status: string }>(`/api/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' }),
   graph: () => request<GraphData>('/api/graph'),
+  sessions: () => request<{ sessions: SessionSummary[] }>('/api/sessions').then((r) => r.sessions),
+  createSession: () => request<SessionSummary>('/api/sessions', { method: 'POST' }),
+  session: (id: string) => request<SessionDetail>(`/api/sessions/${id}`),
+  renameSession: (id: string, title: string) =>
+    request<{ status: string }>(`/api/sessions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    }),
+  deleteSession: (id: string) => request<{ status: string }>(`/api/sessions/${id}`, { method: 'DELETE' }),
   upload: (file: File) => {
     const body = new FormData()
     body.append('file', file)
@@ -75,13 +105,18 @@ export interface ChatHandlers {
 }
 
 /** POST a question and read the Server-Sent Events stream of answer tokens. */
-export async function streamChat(query: string, handlers: ChatHandlers, signal?: AbortSignal): Promise<void> {
+export async function streamChat(
+  query: string,
+  handlers: ChatHandlers,
+  signal?: AbortSignal,
+  sessionId?: string | null,
+): Promise<void> {
   let res: Response
   try {
     res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ query, session_id: sessionId ?? null }),
       signal,
     })
   } catch (e) {

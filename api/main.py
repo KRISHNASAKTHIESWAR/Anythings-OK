@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from graphdb.ingest import ingest_file
 from graphdb.llm import CHAT_MODEL, EXTRACT_MODEL, VISION_MODEL
 from graphdb.model import graphdb
+from graphdb import sessions
 from graphdb.embeddings import backfill_embeddings, embeddings_enabled
 from graphdb.retriever import retrieve_and_answer
 
@@ -179,11 +180,55 @@ def upload_status(job_id: str):
     return {"job_id": job_id, **jobs[job_id]}
 
 
+sessions.recover_interrupted()
+
+
+# ── Sessions ─────────────────────────────────────────────────────────
+
+class RenameRequest(BaseModel):
+    title: str
+
+
+@app.get("/api/sessions")
+def list_sessions(q: str = ""):
+    return {"sessions": sessions.list_sessions(q)}
+
+
+@app.post("/api/sessions")
+def create_session():
+    return sessions.create_session()
+
+
+@app.get("/api/sessions/{session_id}")
+def get_session(session_id: str):
+    session = sessions.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return session
+
+
+@app.patch("/api/sessions/{session_id}")
+def rename_session(session_id: str, request: RenameRequest):
+    if not request.title.strip():
+        raise HTTPException(status_code=400, detail="Title cannot be empty")
+    if not sessions.rename_session(session_id, request.title):
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"status": "renamed"}
+
+
+@app.delete("/api/sessions/{session_id}")
+def delete_session(session_id: str):
+    if not sessions.delete_session(session_id):
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"status": "deleted"}
+
+
 # ── Chat (Server-Sent Events) ────────────────────────────────────────
 
 class ChatRequest(BaseModel):
     query: str
     hops: int = 2
+    session_id: Optional[str] = None  # when set, the exchange is saved to that session
 
 
 def _sse(event: str, data: Any) -> str:
@@ -197,16 +242,31 @@ async def chat(request: ChatRequest):
     if not query:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
 
+    # Persist the exchange. The producer thread finishes the answer even if the client
+    # disconnects, so the saved reply is complete.
+    answer_id: Optional[str] = None
+    if request.session_id:
+        if sessions.get_session(request.session_id) is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        sessions.add_message(request.session_id, "user", query)
+        answer_id = sessions.add_message(request.session_id, "assistant", status="streaming")["id"]
+
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
 
     def produce() -> None:
+        parts: list[str] = []
         try:
             for token in retrieve_and_answer(query, model=CHAT_MODEL, stream=True, hops=request.hops):
+                parts.append(token)
                 loop.call_soon_threadsafe(queue.put_nowait, ("token", token))
+            if answer_id:
+                sessions.finish_message(answer_id, "".join(parts), "done")
             loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
         except Exception as e:  # surfaced to the client as an error event
             logger.error(f"[CHAT] {e}")
+            if answer_id:
+                sessions.finish_message(answer_id, str(e), "error")
             loop.call_soon_threadsafe(queue.put_nowait, ("error", str(e)))
 
     chat_pool.submit(produce)
