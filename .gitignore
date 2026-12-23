@@ -12,6 +12,7 @@ htmlcov/
 *.egg-info/
 build/
 dist/
+data/
 
 # Environment and secrets
 .env
