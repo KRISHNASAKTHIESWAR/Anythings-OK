@@ -57,6 +57,7 @@ ollama pull qwen3.5:9b
 
 Models are set in `.env` (see `.env.example`): `EXTRACT_MODEL`, `CHAT_MODEL`, `VISION_MODEL`,
 plus `OLLAMA_NUM_CTX` (default 8192) and `CHAT_THINK` (let the model reason before answering; slower).
+Optional: `ollama pull nomic-embed-text` and set `EMBED_MODEL=nomic-embed-text` to enable semantic chunk search; run `reindex` in the CLI (or `POST /api/reindex`) once to embed documents loaded earlier.
 On machines with less memory, `qwen3.5:4b` is a lighter drop-in.
 
 ## Install
@@ -155,11 +156,12 @@ After extraction, the entity graph is exported from Neo4j into NetworkX (in-memo
 
 ### Retrieval
 
-Queries go through four steps:
+Queries go through these steps:
 1. **Entity extraction** — the LLM identifies key entities in the question, supplemented by fuzzy Neo4j search
 2. **Local search** — traverse entity neighborhoods (1-2 hops) to gather relationships and source chunks
-3. **Global search** — fetch community summaries for matched entities
-4. **Answer generation** — combined local + global context is sent to the LLM with the original question
+3. **Semantic search** (optional, when `EMBED_MODEL` is set) — the closest chunks by embedding similarity, so questions that name no known entity still find relevant text
+4. **Global search** — fetch community summaries for matched entities
+5. **Answer generation** — combined local + global context is sent to the LLM with the original question
 
 ### Document isolation
 

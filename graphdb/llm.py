@@ -22,6 +22,11 @@ if not CHAT_MODEL:
 EXTRACT_MODEL = os.getenv("EXTRACT_MODEL", "").strip() or CHAT_MODEL  # entity/relationship JSON
 VISION_MODEL = os.getenv("VISION_MODEL", "").strip() or CHAT_MODEL    # image descriptions
 
+# Optional embedding model for semantic chunk search (e.g. nomic-embed-text).
+# Unset: the vector path is disabled and retrieval is graph-only.
+EMBED_MODEL = os.getenv("EMBED_MODEL", "").strip()
+EMBED_URL = OLLAMA_URL.rsplit("/api/", 1)[0] + "/api/embed"
+
 NUM_CTX = int(os.getenv("OLLAMA_NUM_CTX", "8192"))
 # Reasoning before answering is slow and leaks into JSON on some models; opt in for chat only.
 CHAT_THINK = os.getenv("CHAT_THINK", "false").lower() in ("1", "true", "yes")
@@ -76,3 +81,20 @@ def chat_stream(model: str, prompt: str, *, temperature: float = 0.1, think: boo
             yield content
         if data.get("done", False):
             break
+
+
+
+def embed(texts: List[str], *, batch_size: int = 16, timeout: int = 120) -> List[List[float]]:
+    """Embed texts with the local Ollama embedding model; one vector per input text."""
+    if not EMBED_MODEL:
+        raise RuntimeError("EMBED_MODEL is not set")
+    vectors: List[List[float]] = []
+    for i in range(0, len(texts), batch_size):
+        resp = requests.post(
+            EMBED_URL,
+            json={"model": EMBED_MODEL, "input": texts[i:i + batch_size]},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        vectors.extend(resp.json()["embeddings"])
+    return vectors

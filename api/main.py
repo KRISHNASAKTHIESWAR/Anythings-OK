@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from graphdb.ingest import ingest_file
 from graphdb.llm import CHAT_MODEL, EXTRACT_MODEL, VISION_MODEL
 from graphdb.model import graphdb
+from graphdb.embeddings import backfill_embeddings, embeddings_enabled
 from graphdb.retriever import retrieve_and_answer
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
@@ -85,7 +86,19 @@ def health():
         "status": "ok",
         "neo4j": neo4j_ok,
         "models": {"chat": CHAT_MODEL, "extract": EXTRACT_MODEL, "vision": VISION_MODEL},
+        "embeddings": embeddings_enabled(),
     }
+
+
+@app.post("/api/reindex")
+def reindex():
+    """Embed chunks that have no vector yet (graphs built before EMBED_MODEL was set)."""
+    if not embeddings_enabled():
+        raise HTTPException(status_code=400, detail="EMBED_MODEL is not set in .env")
+    try:
+        return {"embedded": backfill_embeddings()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 # ── Documents & graph ────────────────────────────────────────────────
