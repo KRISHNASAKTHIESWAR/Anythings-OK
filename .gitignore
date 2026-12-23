@@ -30,3 +30,11 @@ web/.vite/
 # OS files
 .DS_Store
 Thumbs.db
+/__pycache__/
+*.pyc
+*.pyo
+
+# API uploads (temporary) and frontend build
+/uploads/
+frontend/node_modules/
+frontend/dist/

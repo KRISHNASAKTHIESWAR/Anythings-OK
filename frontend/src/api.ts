@@ -1,0 +1,123 @@
+// Typed client for the FastAPI backend (api/main.py). All paths go through the Vite proxy.
+
+export interface Health {
+  status: string
+  neo4j: boolean
+  models: { chat: string; extract: string; vision: string }
+}
+
+export interface Stats {
+  entities: number
+  chunks: number
+  relationships: number
+  communities: number
+}
+
+export interface DocumentInfo {
+  doc_id: string
+  source: string
+  name: string
+}
+
+export type JobStatus = 'pending' | 'processing' | 'done' | 'error'
+
+export interface UploadJob {
+  job_id: string
+  status: JobStatus
+  filename: string
+  stage: string
+  doc_id: string | null
+  error: string | null
+  started: number
+  finished: number | null
+}
+
+export interface GraphData {
+  entities: { name: string; type: string | null }[]
+  relationships: { source: string; target: string; relation: string | null }[]
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, init)
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`
+    try {
+      const body = await res.json()
+      if (body?.detail) detail = String(body.detail)
+    } catch {
+      /* body was not JSON */
+    }
+    throw new Error(detail)
+  }
+  return res.json() as Promise<T>
+}
+
+export const api = {
+  health: () => request<Health>('/api/health'),
+  stats: () => request<Stats>('/api/stats'),
+  documents: () => request<{ documents: DocumentInfo[] }>('/api/documents').then((r) => r.documents),
+  deleteDocument: (docId: string) =>
+    request<{ status: string }>(`/api/documents/${encodeURIComponent(docId)}`, { method: 'DELETE' }),
+  graph: () => request<GraphData>('/api/graph'),
+  upload: (file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return request<UploadJob>('/api/upload', { method: 'POST', body })
+  },
+  uploadStatus: (jobId: string) => request<UploadJob>(`/api/upload/status/${jobId}`),
+}
+
+export interface ChatHandlers {
+  onToken: (token: string) => void
+  onDone: () => void
+  onError: (message: string) => void
+}
+
+/** POST a question and read the Server-Sent Events stream of answer tokens. */
+export async function streamChat(query: string, handlers: ChatHandlers, signal?: AbortSignal): Promise<void> {
+  let res: Response
+  try {
+    res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+      signal,
+    })
+  } catch (e) {
+    if ((e as Error).name !== 'AbortError') handlers.onError('Could not reach the API. Is it running on :8000?')
+    return
+  }
+  if (!res.ok || !res.body) {
+    handlers.onError(`Chat request failed (${res.status})`)
+    return
+  }
+
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let sep: number
+      while ((sep = buffer.indexOf('\n\n')) !== -1) {
+        const block = buffer.slice(0, sep)
+        buffer = buffer.slice(sep + 2)
+        let event = 'message'
+        let data = ''
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim()
+          else if (line.startsWith('data:')) data += line.slice(5).trim()
+        }
+        const payload = data ? JSON.parse(data) : null
+        if (event === 'token') handlers.onToken(payload as string)
+        else if (event === 'done') return handlers.onDone()
+        else if (event === 'error') return handlers.onError(String(payload))
+      }
+    }
+    handlers.onDone()
+  } catch (e) {
+    if ((e as Error).name !== 'AbortError') handlers.onError((e as Error).message)
+  }
+}
