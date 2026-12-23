@@ -1,6 +1,8 @@
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationNodeDatum } from 'd3-force'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { GraphData } from '../api'
+// three.js is large: load it only when the 3D view is first shown.
+const Graph3D = lazy(() => import('./Graph3D').then((m) => ({ default: m.Graph3D })))
 
 const TYPES = ['PERSON', 'ORGANIZATION', 'LOCATION', 'CONCEPT', 'EVENT', 'TECHNOLOGY', 'DOCUMENT', 'OTHER'] as const
 type EntityType = (typeof TYPES)[number]
@@ -49,13 +51,31 @@ function layout(data: GraphData): { nodes: Node[]; edges: Edge[] } {
 
 const radius = (n: Node) => 5 + Math.min(10, Math.sqrt(n.degree) * 2.4)
 
-export function GraphView({ data, loading, error }: { data: GraphData | null; loading: boolean; error: string | null }) {
+export function GraphView({
+  data,
+  loading,
+  error,
+  initialSelected,
+}: {
+  data: GraphData | null
+  loading: boolean
+  error: string | null
+  initialSelected?: string | null
+}) {
+  const [mode, setMode] = useState<'2d' | '3d'>(() => (localStorage.getItem('graph-mode') === '2d' ? '2d' : '3d'))
+  const [rotate, setRotate] = useState(true)
+  const chooseMode = (m: '2d' | '3d') => {
+    setMode(m)
+    localStorage.setItem('graph-mode', m)
+  }
   const { nodes, edges } = useMemo(() => (data ? layout(data) : { nodes: [], edges: [] }), [data])
   const [view, setView] = useState({ x: 0, y: 0, k: 1 })
   const [selected, setSelected] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [hidden, setHidden] = useState<Set<EntityType>>(new Set())
   const svgRef = useRef<SVGSVGElement>(null)
+  const nodes3d = useMemo(() => nodes.map((n) => ({ id: n.id, type: n.type, degree: n.degree })), [nodes])
+  const edges3d = useMemo(() => edges.map((e) => ({ source: e.source.id, target: e.target.id, relation: e.relation })), [edges])
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
 
   const presentTypes = useMemo(() => TYPES.filter((t) => nodes.some((n) => n.type === t)), [nodes])
@@ -65,6 +85,7 @@ export function GraphView({ data, loading, error }: { data: GraphData | null; lo
     const svg = svgRef.current
     if (!svg || nodes.length === 0) return
     const { width, height } = svg.getBoundingClientRect()
+    if (width === 0) return // hidden while the 3D view is showing; fit again when 2D returns
     const xs = nodes.map((n) => n.x)
     const ys = nodes.map((n) => n.y)
     const w = Math.max(...xs) - Math.min(...xs) + 120
@@ -73,8 +94,14 @@ export function GraphView({ data, loading, error }: { data: GraphData | null; lo
     const cx = (Math.max(...xs) + Math.min(...xs)) / 2
     const cy = (Math.max(...ys) + Math.min(...ys)) / 2
     setView({ x: width / 2 - cx * k, y: height / 2 - cy * k, k })
-    setSelected(null)
-  }, [nodes])
+  }, [nodes, mode])
+
+  // New data clears the selection, except when we arrived here from the Insights tab.
+  const [seenNodes, setSeenNodes] = useState(nodes)
+  if (seenNodes !== nodes) {
+    setSeenNodes(nodes)
+    setSelected(initialSelected && nodes.some((n) => n.id === initialSelected) ? initialSelected : null)
+  }
 
   // Wheel zoom around the pointer (non-passive so the page doesn't scroll).
   useEffect(() => {
@@ -137,6 +164,18 @@ export function GraphView({ data, loading, error }: { data: GraphData | null; lo
             if (e.key === 'Enter' && matches.size) centerOn([...matches][0])
           }}
         />
+        <div className="seg" role="group" aria-label="View mode">
+          {(['3d', '2d'] as const).map((m) => (
+            <button key={m} aria-pressed={mode === m} onClick={() => chooseMode(m)}>
+              {m.toUpperCase()}
+            </button>
+          ))}
+        </div>
+        {mode === '3d' && (
+          <button className="seg-btn" aria-pressed={rotate} onClick={() => setRotate((r) => !r)} title="Slowly orbit the camera">
+            ⟳ Orbit
+          </button>
+        )}
         <div className="legend" role="group" aria-label="Entity types (click to show or hide)">
           {presentTypes.map((t) => (
             <button
@@ -158,8 +197,21 @@ export function GraphView({ data, loading, error }: { data: GraphData | null; lo
         </div>
       </div>
 
-      <div className="graph-wrap">
-        <svg
+      <div className={`graph-wrap${mode === '3d' ? ' is3d' : ''}`}>
+        {mode === '3d' && nodes.length > 0 && (
+          <Suspense fallback={<div className="graph-empty">Loading 3D view…</div>}>
+            <Graph3D
+              nodes={nodes3d}
+              edges={edges3d}
+              hidden={hidden}
+              selected={selected}
+              matches={matches}
+              autoRotate={rotate}
+              onSelect={setSelected}
+            />
+          </Suspense>
+        )}
+        <svg style={mode === '3d' ? { display: 'none' } : undefined}
           ref={svgRef}
           role="img"
           aria-label={`Knowledge graph with ${nodes.length} entities and ${edges.length} relationships`}
@@ -264,7 +316,13 @@ export function GraphView({ data, loading, error }: { data: GraphData | null; lo
           </div>
         )}
 
-        {nodes.length > 0 && <div className="hint">Scroll to zoom · drag to pan · click a node for its connections</div>}
+        {nodes.length > 0 && (
+          <div className="hint">
+            {mode === '3d'
+              ? 'Drag to orbit · scroll to zoom · right-drag to pan · click a node to fly to it'
+              : 'Scroll to zoom · drag to pan · click a node for its connections'}
+          </div>
+        )}
       </div>
     </>
   )
