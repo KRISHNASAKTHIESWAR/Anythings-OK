@@ -11,6 +11,7 @@ export interface Stats {
   chunks: number
   relationships: number
   communities: number
+  embedded_chunks?: number
 }
 
 export interface DocumentInfo {

@@ -2,16 +2,17 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type DocumentInfo, type GraphData, type Health, type Stats } from './api'
 import { Chat } from './components/Chat'
 import { GraphView } from './components/GraphView'
+import { Insights } from './components/Insights'
 import { Sidebar } from './components/Sidebar'
 
-type Tab = 'chat' | 'graph'
+type Tab = 'chat' | 'insights' | 'graph'
 const HEALTH_RETRY_MS = 5000
 
 export default function App() {
-  const [tab, setTabState] = useState<Tab>(() => (location.hash === '#graph' ? 'graph' : 'chat'))
+  const [tab, setTabState] = useState<Tab>(() => (location.hash === '#graph' ? 'graph' : location.hash === '#insights' ? 'insights' : 'chat'))
   const setTab = (t: Tab) => {
     setTabState(t)
-    history.replaceState(null, '', t === 'graph' ? '#graph' : location.pathname)
+    history.replaceState(null, '', t === 'chat' ? location.pathname : `#${t}`)
   }
   const [health, setHealth] = useState<Health | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
@@ -19,6 +20,7 @@ export default function App() {
   const [documents, setDocuments] = useState<DocumentInfo[]>([])
   const [graph, setGraph] = useState<GraphData | null>(null)
   const [graphError, setGraphError] = useState<string | null>(null)
+  const [focusEntity, setFocusEntity] = useState<string | null>(null)
   const [version, setVersion] = useState(0) // bumped whenever the graph changes
 
   // Health: retry until the API answers, so starting the frontend first is fine.
@@ -47,9 +49,9 @@ export default function App() {
     api.documents().then(setDocuments).catch(() => setDocuments([]))
   }, [health, version])
 
-  // Graph data only when the Graph tab is open.
+  // Graph data when the Graph or Insights tab is open.
   useEffect(() => {
-    if (tab !== 'graph' || !health?.neo4j) return
+    if (tab === 'chat' || !health?.neo4j) return
     api
       .graph()
       .then((g) => {
@@ -72,9 +74,9 @@ export default function App() {
       />
       <main className="main">
         <div className="tabs" role="tablist">
-          {(['chat', 'graph'] as const).map((t) => (
-            <button key={t} role="tab" className="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
-              {t === 'chat' ? 'Chat' : 'Graph explorer'}
+          {(['chat', 'insights', 'graph'] as const).map((t) => (
+            <button key={t} role="tab" className="tab" aria-selected={tab === t} onClick={() => { setFocusEntity(null); setTab(t) }}>
+              {t === 'chat' ? 'Chat' : t === 'insights' ? 'Insights' : 'Graph explorer'}
             </button>
           ))}
         </div>
@@ -83,8 +85,24 @@ export default function App() {
           <div className="tab-panel" style={tab === 'chat' ? undefined : { display: 'none' }}>
             <Chat disabled={!health?.neo4j} hasDocuments={documents.length > 0} />
           </div>
+          {tab === 'insights' && (
+            <Insights
+              stats={stats}
+              graph={graph}
+              error={graphError}
+              onOpenEntity={(name) => {
+                setFocusEntity(name)
+                setTab('graph')
+              }}
+            />
+          )}
           {tab === 'graph' && (
-            <GraphView data={graph} loading={!graph && !graphError} error={health && !health.neo4j ? 'Neo4j is unreachable' : graphError} />
+            <GraphView
+              data={graph}
+              loading={!graph && !graphError}
+              error={health && !health.neo4j ? 'Neo4j is unreachable' : graphError}
+              initialSelected={focusEntity}
+            />
           )}
         </div>
       </main>

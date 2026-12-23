@@ -1,3 +1,4 @@
+import { CountUp } from './CountUp'
 import { useEffect, useRef, useState } from 'react'
 import { api, type DocumentInfo, type Health, type Stats, type UploadJob } from '../api'
 
@@ -70,7 +71,9 @@ export function Sidebar({ health, healthError, stats, documents, onGraphChanged 
             ] as const
           ).map(([label, value]) => (
             <div className="stat" key={label}>
-              <b>{value ?? '—'}</b>
+              <b>
+                <CountUp value={value} />
+              </b>
               <span>{label}</span>
             </div>
           ))}
