@@ -128,6 +128,53 @@ class GraphDB:
 
         logger.info(f"[GraphDB] Communities stored and linked")
 
+    # ── Vector search ───────────────────────────────────────────────
+
+    def ensure_vector_index(self, dimensions: int):
+        """Create the cosine vector index over Chunk.embedding (no-op if it exists)."""
+        with self.driver.session() as s:
+            s.run(
+                "CREATE VECTOR INDEX chunk_embedding IF NOT EXISTS "
+                "FOR (c:Chunk) ON (c.embedding) "
+                "OPTIONS {indexConfig: {`vector.dimensions`: $dim, "
+                "`vector.similarity_function`: 'cosine'}}",
+                dim=dimensions,
+            )
+
+    def store_chunk_embeddings(self, chunk_ids: List[str], vectors: List[List[float]]):
+        """Attach an embedding to each chunk (same order as chunk_ids)."""
+        if not chunk_ids:
+            return
+        self.ensure_vector_index(len(vectors[0]))
+        rows = [{"id": i, "vec": v} for i, v in zip(chunk_ids, vectors)]
+        with self.driver.session() as s:
+            s.run(
+                "UNWIND $rows AS r MATCH (c:Chunk {chunk_id: r.id}) "
+                "CALL db.create.setNodeVectorProperty(c, 'embedding', r.vec)",
+                rows=rows,
+            )
+
+    def chunks_without_embeddings(self, limit: int = 200) -> List[Dict]:
+        with self.driver.session() as s:
+            result = s.run(
+                "MATCH (c:Chunk) WHERE c.embedding IS NULL "
+                "RETURN c.chunk_id AS chunk_id, c.text AS text LIMIT $lim",
+                lim=limit,
+            )
+            return [dict(r) for r in result]
+
+    def vector_search_chunks(self, vector: List[float], k: int = 4) -> List[Dict]:
+        """Top-k chunks by cosine similarity to the query vector."""
+        with self.driver.session() as s:
+            result = s.run(
+                "CALL db.index.vector.queryNodes('chunk_embedding', $k, $vec) "
+                "YIELD node, score "
+                "RETURN node.chunk_id AS chunk_id, node.text AS text, "
+                "node.source AS source, score",
+                k=k, vec=vector,
+            )
+            return [dict(r) for r in result]
+
     # ── Read operations ─────────────────────────────────────────────
 
     def get_entity_neighborhood(self, entity_name: str, hops: int = 2) -> Dict:
@@ -301,7 +348,9 @@ class GraphDB:
             chunks = s.run("MATCH (c:Chunk) RETURN count(c) AS c").single()["c"]
             rels = s.run("MATCH ()-[r:RELATES_TO]->() RETURN count(r) AS c").single()["c"]
             communities = s.run("MATCH (c:Community) RETURN count(c) AS c").single()["c"]
+            embedded = s.run("MATCH (c:Chunk) WHERE c.embedding IS NOT NULL RETURN count(c) AS c").single()["c"]
         return {
+            "embedded_chunks": embedded,
             "entities": entities,
             "chunks": chunks,
             "relationships": rels,

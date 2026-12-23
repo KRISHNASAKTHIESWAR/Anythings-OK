@@ -34,6 +34,7 @@ def main():
     print("  list   → list loaded documents")
     print("  delete → delete a document")
     print("  stats  → graph statistics")
+    print("  reindex → embed chunks that have no vector yet (needs EMBED_MODEL)")
     print("  clear  → clear entire graph")
     print("  exit   → quit\n")
 
@@ -69,6 +70,16 @@ def main():
             print(f"  Communities:   {s['communities']}")
             print(f"  Chunks:        {s['chunks']}\n")
 
+        elif cmd == "reindex":
+            from graphdb.embeddings import backfill_embeddings, embeddings_enabled
+            if not embeddings_enabled():
+                print("  EMBED_MODEL is not set in .env\n")
+                continue
+            try:
+                print(f"  Embedded {backfill_embeddings()} chunks.\n")
+            except Exception as e:
+                print(f"  Error: {e}\n")
+
         elif cmd == "clear":
             confirm = input("  Are you sure? (yes/no): ").strip()
             if confirm == "yes":
@@ -94,7 +105,7 @@ def main():
                 print("\n")
 
         else:
-            print("Unknown command. Try: chat, list, delete, stats, clear, exit\n")
+            print("Unknown command. Try: chat, list, delete, stats, reindex, clear, exit\n")
 
     print("\nBye!")
     graphdb.close()

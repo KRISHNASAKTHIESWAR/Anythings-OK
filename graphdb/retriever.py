@@ -7,7 +7,8 @@ global search (community summaries).
 import logging
 from typing import List, Dict, Optional
 
-from graphdb.llm import CHAT_MODEL, CHAT_THINK, chat, chat_stream
+from graphdb.embeddings import embeddings_enabled
+from graphdb.llm import CHAT_MODEL, CHAT_THINK, chat, chat_stream, embed
 from graphdb.model import graphdb
 
 logger = logging.getLogger(__name__)
@@ -119,6 +120,28 @@ def build_global_context(entities: Optional[List[str]] = None) -> str:
     return "\n".join(parts)
 
 
+def build_vector_context(query: str, k: int = 4, already_shown: str = "") -> str:
+    """
+    Semantic search: the k chunks closest to the question by embedding similarity.
+    Returns "" when embeddings are disabled, unavailable, or nothing new is found.
+    """
+    if not embeddings_enabled():
+        return ""
+    try:
+        hits = graphdb.vector_search_chunks(embed([query])[0], k=k)
+    except Exception as e:
+        logger.warning(f"[RETRIEVE] Vector search failed: {e}")
+        return ""
+
+    # Drop chunks already shown through the entity path (it cuts chunk text to 300 chars)
+    parts = [
+        f"  [{h['source']}] {h['text'][:600]}"
+        for h in hits
+        if h["text"] and h["text"][:300] not in already_shown
+    ]
+    return "\n".join(parts)
+
+
 # ── Main retrieval + answer ─────────────────────────────────────────
 
 ANSWER_PROMPT = """You are a helpful assistant answering questions using knowledge from a graph database.
@@ -156,14 +179,24 @@ def retrieve_and_answer(
     local_ctx = build_local_context(entities, hops=hops)
     logger.info(f"[RETRIEVE] Local context: {len(local_ctx)} chars")
 
-    # Step 3: Global context
-    global_ctx = build_global_context(entities)
+    # Step 3: Semantic matches (no-op when EMBED_MODEL is unset)
+    vector_ctx = build_vector_context(query, already_shown=local_ctx)
+    logger.info(f"[RETRIEVE] Vector context: {len(vector_ctx)} chars")
+
+    # Step 4: Global context. With no entity match, "all communities" would be unrelated
+    # to the question, so rely on the semantic matches instead when we have them.
+    if not local_ctx and vector_ctx:
+        global_ctx = ""
+    else:
+        global_ctx = build_global_context(entities)
     logger.info(f"[RETRIEVE] Global context: {len(global_ctx)} chars")
 
-    # Step 4: Combine
+    # Step 5: Combine
     full_context = ""
     if local_ctx:
         full_context += "--- Local Knowledge ---\n" + local_ctx + "\n\n"
+    if vector_ctx:
+        full_context += "--- Semantic Matches ---\n" + vector_ctx + "\n\n"
     if global_ctx:
         full_context += "--- Global Knowledge ---\n" + global_ctx
 
@@ -178,7 +211,7 @@ def retrieve_and_answer(
     prompt = ANSWER_PROMPT.format(context=full_context, query=query)
     logger.debug(f"[RETRIEVE] Final prompt: {len(prompt)} chars")
 
-    # Step 5: Answer
+    # Step 6: Answer
     if stream:
         return chat_stream(model, prompt, think=CHAT_THINK)
     else:

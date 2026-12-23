@@ -9,6 +9,7 @@ import logging
 from backend.extract import extract
 from backend.chunker import chunk_documents
 from graphdb.graph_extract import extract_graph_from_chunks
+from graphdb.embeddings import embed_and_store_chunks
 from graphdb.community import run_community_detection
 from graphdb.llm import CHAT_MODEL, EXTRACT_MODEL
 from graphdb.model import graphdb
@@ -50,6 +51,14 @@ def ingest_file(
     # 3. Store chunks in Neo4j
     logger.info("[INGEST] Step 3: Storing chunks...")
     graphdb.store_chunks(chunks)
+
+    # 3b. Embed chunks for semantic search (optional; never blocks ingestion)
+    try:
+        n = embed_and_store_chunks(chunks)
+        if n:
+            logger.info(f"[INGEST] Embedded {n} chunks")
+    except Exception as e:
+        logger.warning(f"[INGEST] Chunk embedding failed, continuing without vectors: {e}")
 
     # 4. Extract entities and relationships
     logger.info("[INGEST] Step 4: Extracting graph (this may take a while)...")
