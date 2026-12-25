@@ -36,10 +36,25 @@ CREATE TABLE IF NOT EXISTS messages (
     status           TEXT NOT NULL DEFAULT 'done',
     sources          TEXT,
     rewritten_query  TEXT,
+    metrics          TEXT,
     created_at       REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, created_at);
 """
+
+
+_migrated = False
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that chat databases created by an earlier version do not have yet."""
+    global _migrated
+    if _migrated:
+        return
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(messages)")}
+    if "metrics" not in cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN metrics TEXT")
+    _migrated = True
 
 
 @contextmanager
@@ -52,6 +67,7 @@ def _connect() -> Iterator[sqlite3.Connection]:
     conn.execute("PRAGMA journal_mode = WAL")
     try:
         conn.executescript(_SCHEMA)
+        _migrate(conn)
         yield conn
         conn.commit()
     finally:
@@ -66,6 +82,7 @@ def _title_from(text: str) -> str:
 def _message(row: sqlite3.Row) -> Dict[str, Any]:
     d = dict(row)
     d["sources"] = json.loads(d["sources"]) if d["sources"] else []
+    d["metrics"] = json.loads(d["metrics"]) if d.get("metrics") else None
     return d
 
 
@@ -127,11 +144,11 @@ def add_message(session_id: str, role: str, content: str = "", status: str = "do
     now = time.time()
     msg = {"id": str(uuid.uuid4()), "session_id": session_id, "role": role, "content": content,
            "status": status, "sources": json.dumps(sources) if sources else None,
-           "rewritten_query": rewritten_query, "created_at": now}
+           "rewritten_query": rewritten_query, "metrics": None, "created_at": now}
     with _connect() as c:
         c.execute(
-            "INSERT INTO messages (id, session_id, role, content, status, sources, rewritten_query, created_at) "
-            "VALUES (:id, :session_id, :role, :content, :status, :sources, :rewritten_query, :created_at)",
+            "INSERT INTO messages (id, session_id, role, content, status, sources, rewritten_query, metrics, created_at) "
+            "VALUES (:id, :session_id, :role, :content, :status, :sources, :rewritten_query, :metrics, :created_at)",
             msg,
         )
         c.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
@@ -141,9 +158,11 @@ def add_message(session_id: str, role: str, content: str = "", status: str = "do
     return {**msg, "sources": sources or []}
 
 
-def finish_message(message_id: str, content: str, status: str = "done") -> None:
+def finish_message(message_id: str, content: str, status: str = "done",
+                   metrics: Optional[Dict[str, Any]] = None) -> None:
     with _connect() as c:
-        c.execute("UPDATE messages SET content = ?, status = ? WHERE id = ?", (content, status, message_id))
+        c.execute("UPDATE messages SET content = ?, status = ?, metrics = ? WHERE id = ?",
+                  (content, status, json.dumps(metrics) if metrics else None, message_id))
 
 
 def set_rewritten_query(message_id: str, text: str) -> None:

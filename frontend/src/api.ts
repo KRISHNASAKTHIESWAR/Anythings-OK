@@ -42,6 +42,24 @@ export interface SessionSummary {
   message_count: number
 }
 
+export interface AnswerMetrics {
+  /** prompt and completion come from the model; `exact` is false when only an estimate was possible */
+  tokens: { prompt: number; completion: number; total: number; limit: number; exact: boolean }
+  speed: { tokens_per_s: number | null }
+  timing: { rewrite_s?: number; retrieval_s?: number; first_token_s?: number; total_s?: number }
+  /** estimated tokens per part of the prompt */
+  breakdown: Record<string, number>
+  trace: {
+    searched: string | null
+    entities: string[]
+    graph: { entity: string; relationships: number; passages: number }[]
+    communities: { id: string | number; members: number }[]
+    semantic: { source: string; score: number; preview: string }[]
+    context_chars: number
+    truncated: boolean
+  }
+}
+
 export interface StoredMessage {
   id: string
   role: 'user' | 'assistant'
@@ -49,6 +67,7 @@ export interface StoredMessage {
   status: 'streaming' | 'done' | 'error' | 'stopped'
   /** For a follow-up question: the standalone version that was actually searched for. */
   rewritten_query?: string | null
+  metrics?: AnswerMetrics | null
 }
 
 export interface SessionDetail extends Omit<SessionSummary, 'message_count'> {
@@ -104,6 +123,8 @@ export interface ChatHandlers {
   onToken: (token: string) => void
   /** A follow-up question was rewritten into a standalone one before searching. */
   onRewrite?: (query: string) => void
+  /** Tokens, speed, timing and sources of the finished answer. */
+  onMetrics?: (metrics: AnswerMetrics) => void
   onDone: () => void
   onError: (message: string) => void
 }
@@ -153,6 +174,7 @@ export async function streamChat(
         const payload = data ? JSON.parse(data) : null
         if (event === 'token') handlers.onToken(payload as string)
         else if (event === 'rewrite') handlers.onRewrite?.(payload as string)
+        else if (event === 'metrics') handlers.onMetrics?.(payload as AnswerMetrics)
         else if (event === 'done') return handlers.onDone()
         else if (event === 'error') return handlers.onError(String(payload))
       }

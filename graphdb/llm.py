@@ -62,9 +62,15 @@ def chat(model: str, prompt: str, *, temperature: float = 0, think: bool = False
     return resp.json()["message"]["content"]
 
 
+STAT_KEYS = ("prompt_eval_count", "eval_count", "prompt_eval_duration", "eval_duration",
+             "load_duration", "total_duration")
+
+
 def chat_stream(model: str, prompt: str, *, temperature: float = 0.1, think: bool = False,
-                timeout: int = 300) -> Iterator[str]:
-    """Streaming Ollama chat call; yields answer tokens (thinking excluded)."""
+                timeout: int = 300, stats: Optional[dict] = None) -> Iterator[str]:
+    """Streaming Ollama chat call; yields answer tokens (thinking excluded).
+    If a dict is passed as `stats`, it is filled at the end with Ollama's own counters
+    (tokens read and written, and the time each phase took; durations are in nanoseconds)."""
     resp = requests.post(
         OLLAMA_URL,
         json=_payload(model, prompt, True, temperature, think, None, None),
@@ -80,6 +86,8 @@ def chat_stream(model: str, prompt: str, *, temperature: float = 0.1, think: boo
         if content:
             yield content
         if data.get("done", False):
+            if stats is not None:
+                stats.update({k: data[k] for k in STAT_KEYS if k in data})
             break
 
 
