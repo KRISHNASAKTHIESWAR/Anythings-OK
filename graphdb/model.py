@@ -33,11 +33,12 @@ class GraphDB:
 
     @staticmethod
     def _connect(uri, user, password):
-        """Open the driver, hiding Neo4j's "property key does not exist" notices
-        (e.g. `aliases`, which only exists once an entity has been merged)."""
+        """Open the driver, hiding two kinds of Neo4j server notices that are harmless here:
+        "property key does not exist" (e.g. `aliases`, which only exists once an entity has been
+        merged) and the deprecation of db.index.vector.queryNodes (kept for Neo4j 5.x support)."""
         for option in ("notifications_disabled_classifications", "notifications_disabled_categories"):
             try:
-                return GraphDatabase.driver(uri, auth=(user, password), **{option: ["UNRECOGNIZED"]})
+                return GraphDatabase.driver(uri, auth=(user, password), **{option: ["UNRECOGNIZED", "DEPRECATION"]})
             except Exception:
                 continue
         return GraphDatabase.driver(uri, auth=(user, password))

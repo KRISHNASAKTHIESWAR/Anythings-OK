@@ -240,7 +240,10 @@ Anythings-OK/
 │   ├── sessions.py         # Saved chats (SQLite, data/sessions.db)
 │   ├── conversation.py     # Chat memory: recent turns within a token budget, follow-up rewriting
 │   ├── metrics.py          # Per-answer numbers: tokens, speed, timing, what the answer was built from
-│   └── retriever.py        # GraphRAG retrieval (local + global search)
+│   ├── dedupe.py           # Merge duplicate entities (aliases like "armstrong" / "neil armstrong")
+│   └── retriever.py        # GraphRAG retrieval (local + global + semantic search)
+├── eval/                   # Retrieval test bed: graph vs vector vs hybrid on a fixed question set
+├── tests/                  # Unit tests (no database needed)
 ├── pyproject.toml
 └── README.md
 ```
@@ -257,7 +260,7 @@ Documents are split into ~300 token chunks with 50-token overlap. The chunker sp
 
 ### Graph extraction
 
-Each chunk is sent to a local LLM with a structured prompt that forces JSON output containing entities (typed: PERSON, ORGANIZATION, TECHNOLOGY, etc.) and relationships. Entity names are normalized to lowercase and deduplicated across chunks. Relationships are validated — both endpoints must exist as extracted entities, and self-loops are filtered.
+Each chunk is sent to a local LLM with a structured prompt that forces JSON output containing entities (typed: PERSON, ORGANIZATION, TECHNOLOGY, etc.) and relationships. Entity names are normalized (lowercase, no leading "the", possessives or quote marks) and deduplicated across chunks. Relationships are validated — both endpoints must exist as extracted entities, and self-loops are filtered.
 
 ### Community detection
 
@@ -287,6 +290,28 @@ Every answer shows what it cost and what it was built from:
 - **Context meter** above the input: how much of the model's context window (`OLLAMA_NUM_CTX`) the latest answer used, with a breakdown on hover. The totals are exact; the split into question, earlier chat, graph facts, similar passages, summaries and instructions is an estimate (about four characters per token). If Ollama reports a token count that looks too low, which happens when it reuses its cache from the previous request, the estimate is used instead and marked as such.
 
 The numbers are stored with each saved answer, so they are there when you reopen a chat. Chat databases from earlier versions are upgraded automatically.
+
+### Merging duplicate entities
+
+The extractor can write the same thing under different names ("neil armstrong", "neil a. armstrong", "armstrong"). Run `dedupe` in the CLI (or `POST /api/dedupe`) to clean the graph up:
+
+1. Names that differ only by case, a leading "the", possessives, quotes or punctuation are merged.
+2. A shorter name whose words all appear in a longer name of the same type is merged only if the local model confirms they are the same thing. A short name that could mean two different things ("kennedy") is left alone.
+
+The command always shows a preview first and changes nothing until you confirm (`{"apply": true}` for the API). Merged names are kept as aliases, so searching for the old name still finds the entity. The model's judgement can vary between runs, so read the preview before applying.
+
+### Retrieval test bed
+
+`eval/` asks a fixed question set in three modes (graph only, vector only, hybrid) and scores each answer, so retrieval changes can be measured instead of guessed:
+
+```bash
+uv run python eval/run_eval.py            # all modes, keyword scoring
+uv run python eval/run_eval.py --judge    # also let the local model grade each answer
+```
+
+`eval/questions_apollo.json` holds 16 questions for the Apollo demo pack, each with the facts an answer must contain. Results (JSON and a markdown table with pass counts, median time and context size per mode and question type) are written to `eval/results/`. Vector and hybrid modes need `EMBED_MODEL`. To test another corpus, write a question file in the same format and pass it with `--questions`.
+
+Run the unit tests with `uv run python -m unittest discover -s tests -t .`.
 
 ### Document isolation
 

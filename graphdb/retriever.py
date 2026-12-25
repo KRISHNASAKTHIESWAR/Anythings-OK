@@ -176,51 +176,56 @@ QUESTION: {query}
 Answer based on the context above:"""
 
 
-def retrieve_and_answer(
+MODES = ("hybrid", "graph", "vector")
+
+
+def build_context(
     query: str,
     model: str = CHAT_MODEL,
-    stream: bool = True,
+    mode: str = "hybrid",
     hops: int = 2,
     history: str = "",
     search_query: Optional[str] = None,
-    metrics: Optional[dict] = None,
-):
+    trace: Optional[dict] = None,
+) -> Dict:
+    """Gather everything the answer prompt will be given.
+
+    mode="hybrid": entity (local) + semantic (vector) + community (global) context, the normal path.
+    mode="graph":  entity and community context only, as before vector search existed.
+    mode="vector": only the semantically similar chunks.
+    `search_query` is a standalone version of a follow-up question; retrieval uses it instead of `query`.
+    `history` only shrinks the context budget here. If `trace` is a dict, it records what was retrieved.
     """
-    Full GraphRAG retrieval pipeline:
-    1. Extract entities from query
-    2. Build local context (entity neighborhoods + source chunks)
-    3. Build global context (community summaries)
-    4. Combine and send to LLM
-    `search_query` is a standalone version of a follow-up question (see graphdb.conversation); retrieval
-    uses it, while `history` (the recent turns, already trimmed to a token budget) goes into the prompt.
-    If a dict is passed as `metrics`, it is filled with what was retrieved (`trace`), the pieces the prompt
-    was built from (`parts`) and, once the streamed answer ends, Ollama's token counters (`llm`).
-    """
-    logger.info(f"[RETRIEVE] Query: {query}")
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {MODES}")
     search = search_query or query
+    entities: List[str] = []
+    local_ctx = vector_ctx = global_ctx = ""
+    if trace is None:
+        trace = {}
+    trace.update({"entities": [], "graph": [], "communities": [], "semantic": []})
 
-    # Step 1: Extract entities
-    entities = extract_query_entities(search, model)
-    logger.info(f"[RETRIEVE] Extracted entities: {entities}")
+    if mode != "vector":
+        entities = extract_query_entities(search, model)
+        trace["entities"] = entities
+        logger.info(f"[RETRIEVE] Extracted entities: {entities}")
+        local_ctx = build_local_context(entities, hops=hops, trace=trace["graph"])
+        logger.info(f"[RETRIEVE] Local context: {len(local_ctx)} chars")
 
-    # Step 2: Local context
-    trace = {"entities": entities, "graph": [], "communities": [], "semantic": []}
-    local_ctx = build_local_context(entities, hops=hops, trace=trace["graph"])
-    logger.info(f"[RETRIEVE] Local context: {len(local_ctx)} chars")
+    if mode != "graph":
+        # no-op when EMBED_MODEL is unset
+        vector_ctx = build_vector_context(search, already_shown=local_ctx, trace=trace["semantic"])
+        logger.info(f"[RETRIEVE] Vector context: {len(vector_ctx)} chars")
 
-    # Step 3: Semantic matches (no-op when EMBED_MODEL is unset)
-    vector_ctx = build_vector_context(search, already_shown=local_ctx, trace=trace["semantic"])
-    logger.info(f"[RETRIEVE] Vector context: {len(vector_ctx)} chars")
+    if mode != "vector":
+        # With no entity match, "all communities" would be unrelated to the question,
+        # so rely on the semantic matches instead when we have them.
+        if not local_ctx and vector_ctx:
+            global_ctx = ""
+        else:
+            global_ctx = build_global_context(entities, trace=trace["communities"])
+        logger.info(f"[RETRIEVE] Global context: {len(global_ctx)} chars")
 
-    # Step 4: Global context. With no entity match, "all communities" would be unrelated
-    # to the question, so rely on the semantic matches instead when we have them.
-    if not local_ctx and vector_ctx:
-        global_ctx = ""
-    else:
-        global_ctx = build_global_context(entities, trace=trace["communities"])
-    logger.info(f"[RETRIEVE] Global context: {len(global_ctx)} chars")
-
-    # Step 5: Combine
     full_context = ""
     if local_ctx:
         full_context += "--- Local Knowledge ---\n" + local_ctx + "\n\n"
@@ -239,24 +244,57 @@ def retrieve_and_answer(
     if truncated:
         full_context = full_context[:limit] + "\n... (truncated)"
 
+    return {"entities": entities, "local": local_ctx, "vector": vector_ctx, "global": global_ctx,
+            "context": full_context, "truncated": truncated}
+
+
+def retrieve_and_answer(
+    query: str,
+    model: str = CHAT_MODEL,
+    stream: bool = True,
+    hops: int = 2,
+    mode: str = "hybrid",
+    history: str = "",
+    search_query: Optional[str] = None,
+    metrics: Optional[dict] = None,
+):
+    """
+    Full GraphRAG retrieval pipeline:
+    1. Extract entities from query
+    2. Build local context (entity neighborhoods + source chunks)
+    3. Add semantically similar chunks (when EMBED_MODEL is set)
+    4. Build global context (community summaries)
+    5. Combine and send to LLM
+    `mode` ("hybrid", "graph" or "vector") restricts which sources are used; see build_context.
+    `search_query` is a standalone version of a follow-up question (see graphdb.conversation); retrieval
+    uses it, while `history` (the recent turns, already trimmed to a token budget) goes into the prompt.
+    If a dict is passed as `metrics`, it is filled with what was retrieved (`trace`), the pieces the prompt
+    was built from (`parts`) and, once the streamed answer ends, Ollama's token counters (`llm`).
+    """
+    logger.info(f"[RETRIEVE] Query: {query}")
+    search = search_query or query
+    trace: dict = {}
+    ctx = build_context(query, model=model, mode=mode, hops=hops, history=history,
+                        search_query=search_query, trace=trace)
+
     if history:
         understood = f"(Understood as: {search})\n" if search != query else ""
-        prompt = ANSWER_PROMPT_WITH_HISTORY.format(history=history, context=full_context, query=query,
+        prompt = ANSWER_PROMPT_WITH_HISTORY.format(history=history, context=ctx["context"], query=query,
                                                    understood=understood)
     else:
-        prompt = ANSWER_PROMPT.format(context=full_context, query=query)
+        prompt = ANSWER_PROMPT.format(context=ctx["context"], query=query)
     logger.debug(f"[RETRIEVE] Final prompt: {len(prompt)} chars")
 
     llm_stats: dict = {}
     if metrics is not None:
-        trace.update({"context_chars": len(full_context), "truncated": truncated})
+        trace.update({"context_chars": len(ctx["context"]), "truncated": ctx["truncated"]})
         metrics.update({
             "trace": trace, "llm": llm_stats,
-            "parts": {"question": query, "history": history, "graph": local_ctx, "semantic": vector_ctx,
-                      "communities": global_ctx, "prompt": prompt},
+            "parts": {"question": query, "history": history, "graph": ctx["local"], "semantic": ctx["vector"],
+                      "communities": ctx["global"], "prompt": prompt},
         })
 
-    # Step 6: Answer
+    # Answer
     if stream:
         return chat_stream(model, prompt, think=CHAT_THINK, stats=llm_stats)
     else:
