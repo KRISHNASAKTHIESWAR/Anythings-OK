@@ -237,6 +237,8 @@ Anythings-OK/
 │   ├── graph_extract.py    # LLM-based entity/relationship extraction
 │   ├── community.py        # Leiden community detection + summarization
 │   ├── ingest.py           # Full ingestion pipeline
+│   ├── sessions.py         # Saved chats (SQLite, data/sessions.db)
+│   ├── conversation.py     # Chat memory: recent turns within a token budget, follow-up rewriting
 │   └── retriever.py        # GraphRAG retrieval (local + global search)
 ├── pyproject.toml
 └── README.md
@@ -268,6 +270,12 @@ Queries go through these steps:
 3. **Semantic search** (optional, when `EMBED_MODEL` is set) — the closest chunks by embedding similarity, so questions that name no known entity still find relevant text
 4. **Global search** — fetch community summaries for matched entities
 5. **Answer generation** — combined local + global context is sent to the LLM with the original question
+
+### Saved chats and follow-up questions
+
+Chats are saved in a local SQLite file (`data/sessions.db`, never committed) and listed in the sidebar: reopen, rename, search or delete them. Each chat has its own link (`#chat/<id>`), and an answer is saved even if you close the tab while it is being written.
+
+A chat remembers what was said before. When a question is a follow-up ("and who else was on the crew?"), the local model first rewrites it into a standalone question using the recent turns ("Who else was on the Apollo 13 crew?"), and retrieval searches for that; the interface shows it as *Searched for: ...* under your question. The recent turns also go into the answer prompt, capped at about 1,200 tokens (estimated at four characters per token; the newest turns are kept and long earlier answers are clipped), so the retrieved context always keeps its room. A question in a chat with no earlier turns is searched as written and costs no extra model call.
 
 ### Document isolation
 

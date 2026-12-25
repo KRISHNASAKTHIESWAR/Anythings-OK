@@ -146,6 +146,12 @@ def finish_message(message_id: str, content: str, status: str = "done") -> None:
         c.execute("UPDATE messages SET content = ?, status = ? WHERE id = ?", (content, status, message_id))
 
 
+def set_rewritten_query(message_id: str, text: str) -> None:
+    """Remember the standalone version of a follow-up question (shown as "Searched for" in the UI)."""
+    with _connect() as c:
+        c.execute("UPDATE messages SET rewritten_query = ? WHERE id = ?", (text, message_id))
+
+
 def recover_interrupted() -> int:
     """Answers left 'streaming' by a crash or restart can never finish; mark them as errors."""
     with _connect() as c:

@@ -47,6 +47,8 @@ export interface StoredMessage {
   role: 'user' | 'assistant'
   content: string
   status: 'streaming' | 'done' | 'error' | 'stopped'
+  /** For a follow-up question: the standalone version that was actually searched for. */
+  rewritten_query?: string | null
 }
 
 export interface SessionDetail extends Omit<SessionSummary, 'message_count'> {
@@ -100,6 +102,8 @@ export const api = {
 
 export interface ChatHandlers {
   onToken: (token: string) => void
+  /** A follow-up question was rewritten into a standalone one before searching. */
+  onRewrite?: (query: string) => void
   onDone: () => void
   onError: (message: string) => void
 }
@@ -148,6 +152,7 @@ export async function streamChat(
         }
         const payload = data ? JSON.parse(data) : null
         if (event === 'token') handlers.onToken(payload as string)
+        else if (event === 'rewrite') handlers.onRewrite?.(payload as string)
         else if (event === 'done') return handlers.onDone()
         else if (event === 'error') return handlers.onError(String(payload))
       }

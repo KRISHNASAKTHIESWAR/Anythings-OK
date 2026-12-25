@@ -8,6 +8,7 @@ interface Message {
   role: 'user' | 'assistant'
   content: string
   status?: 'streaming' | 'done' | 'error' | 'stopped'
+  searched?: string // set on a follow-up question: what was actually searched for
 }
 
 const SUGGESTIONS = [
@@ -40,7 +41,7 @@ export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSe
     api
       .session(openedId)
       .then((s) => {
-        if (!cancelled) setMessages(s.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, status: m.status })))
+        if (!cancelled) setMessages(s.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, status: m.status, searched: m.rewritten_query ?? undefined })))
       })
       .catch(() => {
         if (!cancelled) setMessages([{ id: 'load-error', role: 'assistant', content: 'This chat could not be loaded.', status: 'error' }])
@@ -76,9 +77,10 @@ export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSe
       onSessionCreated(activeId)
     }
     const answerId = crypto.randomUUID()
+    const questionId = crypto.randomUUID()
     setMessages((prev) => [
       ...prev,
-      { id: crypto.randomUUID(), role: 'user', content: query },
+      { id: questionId, role: 'user', content: query },
       { id: answerId, role: 'assistant', content: '', status: 'streaming' },
     ])
     const controller = new AbortController()
@@ -87,6 +89,7 @@ export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSe
       query,
       {
         onToken: (t) => patch(answerId, (m) => ({ content: m.content + t })),
+        onRewrite: (q) => patch(questionId, () => ({ searched: q })),
         onDone: () => patch(answerId, () => ({ status: 'done' })),
         onError: (msg) => patch(answerId, () => ({ status: 'error', content: msg })),
       },
@@ -130,7 +133,10 @@ export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSe
               <div key={m.id} className={`msg ${m.role}`}>
                 <span className="msg-role">{m.role === 'user' ? 'You' : 'Anythings-OK'}</span>
                 {m.role === 'user' ? (
-                  <div className="bubble">{m.content}</div>
+                  <>
+                    <div className="bubble">{m.content}</div>
+                    {m.searched && <div className="searched">Searched for: {m.searched}</div>}
+                  </>
                 ) : m.status === 'error' ? (
                   <div className="bubble error">⚠ {m.content}</div>
                 ) : m.status === 'streaming' && !m.content ? (
