@@ -7,6 +7,7 @@ Structured prompts designed for small local models; the model is set by EXTRACT_
 import json
 import re
 import logging
+import unicodedata
 from typing import List, Dict, Tuple
 
 from graphdb.llm import EXTRACT_MODEL, chat
@@ -96,8 +97,19 @@ def _parse_json_response(raw: str) -> Dict:
 
 
 def _normalize_entity_name(name: str) -> str:
-    """Normalize entity names for consistent graph nodes."""
-    return name.strip().lower().replace("  ", " ")
+    """Normalize entity names so spelling variants land on one graph node.
+
+    Lower-cases, drops a leading article ("the moon" -> "moon"), possessives
+    ("apollo 13's" -> "apollo 13") and quote marks (edwin "buzz" aldrin and
+    edwin 'buzz' aldrin become the same name), and collapses whitespace.
+    """
+    n = unicodedata.normalize("NFKC", name).strip().lower()
+    n = re.sub(r"[\"\u201c\u201d]", "", n)                 # double quotes
+    n = n.replace("\u2019", "'").replace("\u2018", "'")
+    n = re.sub(r"(?<!\w)'|'(?!\w)", "", n)                  # single quotes around words
+    n = re.sub(r"'s\b", "", n)                              # possessive
+    n = re.sub(r"^(?:the|a|an)\s+", "", n)                  # leading article
+    return re.sub(r"\s+", " ", n).strip()
 
 
 def extract_graph_from_chunk(

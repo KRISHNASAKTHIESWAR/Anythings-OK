@@ -29,6 +29,7 @@ from graphdb.model import graphdb
 from graphdb import sessions
 from graphdb.conversation import differs, format_history, recent_turns, rewrite_followup
 from graphdb.metrics import build_metrics
+from graphdb.dedupe import run_dedupe
 from graphdb.embeddings import backfill_embeddings, embeddings_enabled
 from graphdb.retriever import retrieve_and_answer
 
@@ -100,6 +101,20 @@ def reindex():
         raise HTTPException(status_code=400, detail="EMBED_MODEL is not set in .env")
     try:
         return {"embedded": backfill_embeddings()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class DedupeRequest(BaseModel):
+    apply: bool = False        # False = preview only
+    use_llm: bool = True       # let the local model confirm aliases like "armstrong" / "neil armstrong"
+
+
+@app.post("/api/dedupe")
+def dedupe(req: DedupeRequest):
+    """Find (and optionally merge) duplicate entities. Defaults to a preview."""
+    try:
+        return run_dedupe(apply=req.apply, use_llm=req.use_llm)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

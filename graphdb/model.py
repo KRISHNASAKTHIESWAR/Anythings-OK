@@ -26,10 +26,21 @@ class GraphDB:
         password: str = os.getenv("NEO4J_PASSWORD"),
     ):
         logger.info("[GraphDB] Connecting to Neo4j...")
-        self.driver = GraphDatabase.driver(uri, auth=(user, password))
+        self.driver = self._connect(uri, user, password)
         self.driver.verify_connectivity()
         self._ensure_indexes()
         logger.info("[GraphDB] Connected and indexes ensured")
+
+    @staticmethod
+    def _connect(uri, user, password):
+        """Open the driver, hiding Neo4j's "property key does not exist" notices
+        (e.g. `aliases`, which only exists once an entity has been merged)."""
+        for option in ("notifications_disabled_classifications", "notifications_disabled_categories"):
+            try:
+                return GraphDatabase.driver(uri, auth=(user, password), **{option: ["UNRECOGNIZED"]})
+            except Exception:
+                continue
+        return GraphDatabase.driver(uri, auth=(user, password))
 
     def _ensure_indexes(self):
         """Create indexes for fast lookups."""
@@ -283,6 +294,7 @@ class GraphDB:
         cypher = """
         MATCH (e:Entity)
         WHERE toLower(e.name) CONTAINS toLower($term)
+           OR any(a IN coalesce(e.aliases, []) WHERE toLower(a) CONTAINS toLower($term))
         RETURN e.name AS name, e.type AS type, e.description AS description
         ORDER BY size(e.name)
         LIMIT $lim
@@ -290,6 +302,51 @@ class GraphDB:
         with self.driver.session() as s:
             result = s.run(cypher, term=search_term, lim=limit)
             return [dict(r) for r in result]
+
+    def entity_inventory(self) -> List[Dict]:
+        """Every entity with its type, description, aliases and how many chunks mention it."""
+        cypher = """
+        MATCH (e:Entity)
+        RETURN e.name AS name, e.type AS type, coalesce(e.description, '') AS description,
+               coalesce(e.aliases, []) AS aliases,
+               size([(e)-[:MENTIONED_IN]->(:Chunk) | 1]) AS mentions
+        """
+        with self.driver.session() as s:
+            return [dict(r) for r in s.run(cypher)]
+
+    def merge_entities(self, keep: str, drop: str) -> None:
+        """Fold entity `drop` into `keep`: move its chunk links, relationships and
+        community membership, remember its name as an alias, then delete it."""
+        if keep == drop:
+            return
+        with self.driver.session() as s:
+            rows = {r["name"]: r for r in s.run(
+                "MATCH (e:Entity) WHERE e.name IN $names RETURN e.name AS name, e.type AS type, "
+                "e.description AS description, coalesce(e.aliases, []) AS aliases",
+                names=[keep, drop])}
+            if keep not in rows or drop not in rows:
+                return
+            k, d = rows[keep], rows[drop]
+            aliases = list(dict.fromkeys(k["aliases"] + d["aliases"] + [drop]))
+            desc = d["description"] if len(d["description"] or "") > len(k["description"] or "") else k["description"]
+            etype = d["type"] if (k["type"] in (None, "OTHER") and d["type"]) else k["type"]
+            s.run("""MATCH (d:Entity {name: $drop})-[:MENTIONED_IN]->(c:Chunk)
+                     MATCH (k:Entity {name: $keep}) MERGE (k)-[:MENTIONED_IN]->(c)""", keep=keep, drop=drop)
+            s.run("""MATCH (d:Entity {name: $drop})-[:BELONGS_TO]->(c:Community)
+                     MATCH (k:Entity {name: $keep}) MERGE (k)-[:BELONGS_TO]->(c)""", keep=keep, drop=drop)
+            s.run("""MATCH (d:Entity {name: $drop})-[r:RELATES_TO]->(o:Entity) WHERE o.name <> $keep
+                     MATCH (k:Entity {name: $keep})
+                     MERGE (k)-[n:RELATES_TO {relation: r.relation}]->(o)
+                     SET n.description = coalesce(n.description, r.description),
+                         n.chunk_id = coalesce(n.chunk_id, r.chunk_id)""", keep=keep, drop=drop)
+            s.run("""MATCH (o:Entity)-[r:RELATES_TO]->(d:Entity {name: $drop}) WHERE o.name <> $keep
+                     MATCH (k:Entity {name: $keep})
+                     MERGE (o)-[n:RELATES_TO {relation: r.relation}]->(k)
+                     SET n.description = coalesce(n.description, r.description),
+                         n.chunk_id = coalesce(n.chunk_id, r.chunk_id)""", keep=keep, drop=drop)
+            s.run("MATCH (k:Entity {name: $keep}) SET k.aliases = $aliases, k.description = $desc, k.type = $etype",
+                  keep=keep, aliases=aliases, desc=desc, etype=etype)
+            s.run("MATCH (d:Entity {name: $drop}) DETACH DELETE d", drop=drop)
 
     def get_all_entities_and_rels(self) -> Dict:
         """Export full graph as NetworkX-compatible edge list."""

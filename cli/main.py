@@ -35,6 +35,7 @@ def main():
     print("  delete → delete a document")
     print("  stats  → graph statistics")
     print("  reindex → embed chunks that have no vector yet (needs EMBED_MODEL)")
+    print("  dedupe → find and merge duplicate entities (shows a preview first)")
     print("  clear  → clear entire graph")
     print("  exit   → quit\n")
 
@@ -69,6 +70,22 @@ def main():
             print(f"  Relationships: {s['relationships']}")
             print(f"  Communities:   {s['communities']}")
             print(f"  Chunks:        {s['chunks']}\n")
+
+        elif cmd == "dedupe":
+            from graphdb.dedupe import run_dedupe
+            print("  Checking for duplicate entities (the local model confirms each alias)...")
+            report = run_dedupe(apply=False)
+            if not report["merges"]:
+                print("  No duplicates found.\n")
+                continue
+            print(f"\n  {len(report['merges'])} merges proposed:")
+            for m in report["merges"]:
+                print(f"    {m['drop']!r}  ->  {m['keep']!r}   ({m['reason']})")
+            if input("\n  Apply these merges? [y/N] ").strip().lower() == "y":
+                done = run_dedupe(apply=True)
+                print(f"  Merged {done['applied']} entities.\n")
+            else:
+                print("  Nothing changed.\n")
 
         elif cmd == "reindex":
             from graphdb.embeddings import backfill_embeddings, embeddings_enabled
