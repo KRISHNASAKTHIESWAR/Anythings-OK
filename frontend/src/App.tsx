@@ -1,19 +1,37 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, type DocumentInfo, type GraphData, type Health, type Stats } from './api'
+import { api, type DocumentInfo, type GraphData, type Health, type SessionSummary, type Stats } from './api'
 import { Chat } from './components/Chat'
 import { GraphView } from './components/GraphView'
 import { Insights } from './components/Insights'
 import { Sidebar } from './components/Sidebar'
 
 type Tab = 'chat' | 'insights' | 'graph'
+interface Location {
+  tab: Tab
+  sessionId: string | null // the open chat; null is a fresh, unsaved one
+}
+
+function parseHash(): Location {
+  const h = location.hash
+  if (h.startsWith('#graph')) return { tab: 'graph', sessionId: null }
+  if (h.startsWith('#insights')) return { tab: 'insights', sessionId: null }
+  return { tab: 'chat', sessionId: h.match(/^#chat\/(.+)$/)?.[1] ?? null }
+}
+
+function hashOf({ tab, sessionId }: Location): string {
+  if (tab === 'chat') return sessionId ? `#chat/${sessionId}` : location.pathname
+  return `#${tab}`
+}
 const HEALTH_RETRY_MS = 5000
 
 export default function App() {
-  const [tab, setTabState] = useState<Tab>(() => (location.hash === '#graph' ? 'graph' : location.hash === '#insights' ? 'insights' : 'chat'))
-  const setTab = (t: Tab) => {
-    setTabState(t)
-    history.replaceState(null, '', t === 'chat' ? location.pathname : `#${t}`)
+  const [{ tab, sessionId }, setLocation] = useState(parseHash)
+  const setTab = (t: Tab) => go({ tab: t, sessionId })
+  const go = (next: Location) => {
+    setLocation(next)
+    history.replaceState(null, '', hashOf(next))
   }
+  const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [health, setHealth] = useState<Health | null>(null)
   const [healthError, setHealthError] = useState<string | null>(null)
   const [stats, setStats] = useState<Stats | null>(null)
@@ -61,6 +79,26 @@ export default function App() {
       .catch((e: Error) => setGraphError(e.message))
   }, [tab, health, version])
 
+  // Saved chats: load once the API is up, and again whenever one is added, renamed or deleted.
+  const [sessionsVersion, setSessionsVersion] = useState(0)
+  useEffect(() => {
+    if (!health) return
+    api.sessions().then(setSessions).catch(() => setSessions([]))
+  }, [health, sessionsVersion])
+  const onSessionsChanged = useCallback(() => setSessionsVersion((v) => v + 1), [])
+
+  const [chatKey, setChatKey] = useState(0) // remounts Chat so it loads the chat the user opened
+  const openSession = (id: string | null) => {
+    setChatKey((k) => k + 1)
+    go({ tab: 'chat', sessionId: id })
+  }
+  const removeSession = (id: string) =>
+    api.deleteSession(id).then(() => {
+      if (id === sessionId) openSession(null)
+      onSessionsChanged()
+    })
+  const renameSession = (id: string, title: string) => api.renameSession(id, title).then(onSessionsChanged)
+
   const onGraphChanged = useCallback(() => setVersion((v) => v + 1), [])
 
   return (
@@ -71,6 +109,11 @@ export default function App() {
         stats={stats}
         documents={documents}
         onGraphChanged={onGraphChanged}
+        sessions={sessions}
+        activeSessionId={tab === 'chat' ? sessionId : null}
+        onOpenSession={openSession}
+        onRenameSession={renameSession}
+        onDeleteSession={removeSession}
       />
       <main className="main">
         <div className="tabs" role="tablist">
@@ -83,7 +126,14 @@ export default function App() {
         <div className="tab-panel" role="tabpanel">
           {/* Chat stays mounted so a conversation survives switching tabs. */}
           <div className="tab-panel" style={tab === 'chat' ? undefined : { display: 'none' }}>
-            <Chat disabled={!health?.neo4j} hasDocuments={documents.length > 0} />
+            <Chat
+              key={chatKey}
+              disabled={!health?.neo4j}
+              hasDocuments={documents.length > 0}
+              sessionId={sessionId}
+              onSessionCreated={(id) => go({ tab: 'chat', sessionId: id })}
+              onSessionsChanged={onSessionsChanged}
+            />
           </div>
           {tab === 'insights' && (
             <Insights

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { streamChat } from '../api'
+import { api, streamChat } from '../api'
 
 interface Message {
   id: string
   role: 'user' | 'assistant'
   content: string
   status?: 'streaming' | 'done' | 'error' | 'stopped'
+  searched?: string // set on a follow-up question: what was actually searched for
 }
 
 const SUGGESTIONS = [
@@ -16,13 +17,39 @@ const SUGGESTIONS = [
   'What are the main relationships between entities?',
 ]
 
-export function Chat({ disabled, hasDocuments }: { disabled: boolean; hasDocuments: boolean }) {
+interface ChatProps {
+  disabled: boolean
+  hasDocuments: boolean
+  sessionId: string | null
+  onSessionCreated: (id: string) => void
+  onSessionsChanged: () => void
+}
+
+export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSessionsChanged }: ChatProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const abortRef = useRef<AbortController | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const streaming = messages.some((m) => m.status === 'streaming')
+  // The parent remounts this component (new `key`) when the user opens another chat, so the
+  // session to load is only the one present at mount. A session we create ourselves is live already.
+  const [openedId] = useState(sessionId)
+  useEffect(() => {
+    if (!openedId) return
+    let cancelled = false
+    api
+      .session(openedId)
+      .then((s) => {
+        if (!cancelled) setMessages(s.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, status: m.status, searched: m.rewritten_query ?? undefined })))
+      })
+      .catch(() => {
+        if (!cancelled) setMessages([{ id: 'load-error', role: 'assistant', content: 'This chat could not be loaded.', status: 'error' }])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [openedId])
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
@@ -39,10 +66,21 @@ export function Chat({ disabled, hasDocuments }: { disabled: boolean; hasDocumen
     if (!query || streaming || disabled) return
     setInput('')
     if (inputRef.current) inputRef.current.style.height = 'auto'
+    let activeId = sessionId
+    if (!activeId) {
+      try {
+        activeId = (await api.createSession()).id
+      } catch {
+        setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: 'Could not start a chat. Is the API running?', status: 'error' }])
+        return
+      }
+      onSessionCreated(activeId)
+    }
     const answerId = crypto.randomUUID()
+    const questionId = crypto.randomUUID()
     setMessages((prev) => [
       ...prev,
-      { id: crypto.randomUUID(), role: 'user', content: query },
+      { id: questionId, role: 'user', content: query },
       { id: answerId, role: 'assistant', content: '', status: 'streaming' },
     ])
     const controller = new AbortController()
@@ -51,12 +89,15 @@ export function Chat({ disabled, hasDocuments }: { disabled: boolean; hasDocumen
       query,
       {
         onToken: (t) => patch(answerId, (m) => ({ content: m.content + t })),
+        onRewrite: (q) => patch(questionId, () => ({ searched: q })),
         onDone: () => patch(answerId, () => ({ status: 'done' })),
         onError: (msg) => patch(answerId, () => ({ status: 'error', content: msg })),
       },
       controller.signal,
+      activeId,
     )
     abortRef.current = null
+    onSessionsChanged()
     inputRef.current?.focus()
   }
 
@@ -92,7 +133,10 @@ export function Chat({ disabled, hasDocuments }: { disabled: boolean; hasDocumen
               <div key={m.id} className={`msg ${m.role}`}>
                 <span className="msg-role">{m.role === 'user' ? 'You' : 'Anythings-OK'}</span>
                 {m.role === 'user' ? (
-                  <div className="bubble">{m.content}</div>
+                  <>
+                    <div className="bubble">{m.content}</div>
+                    {m.searched && <div className="searched">Searched for: {m.searched}</div>}
+                  </>
                 ) : m.status === 'error' ? (
                   <div className="bubble error">⚠ {m.content}</div>
                 ) : m.status === 'streaming' && !m.content ? (

@@ -38,3 +38,6 @@ Thumbs.db
 /uploads/
 frontend/node_modules/
 frontend/dist/
+
+# Local chat history (private, never commit)
+/data/

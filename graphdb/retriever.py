@@ -155,12 +155,29 @@ QUESTION: {query}
 
 Answer based on the context above:"""
 
+ANSWER_PROMPT_WITH_HISTORY = """You are a helpful assistant answering questions using knowledge from a graph database.
+
+Use the following context to answer the question. If the context doesn't contain enough information, say so honestly.
+The conversation so far is only there so you understand what the user is referring to; facts must come from the context.
+
+CONVERSATION SO FAR:
+{history}
+
+CONTEXT:
+{context}
+
+QUESTION: {query}
+{understood}
+Answer based on the context above:"""
+
 
 def retrieve_and_answer(
     query: str,
     model: str = CHAT_MODEL,
     stream: bool = True,
     hops: int = 2,
+    history: str = "",
+    search_query: Optional[str] = None,
 ):
     """
     Full GraphRAG retrieval pipeline:
@@ -168,11 +185,14 @@ def retrieve_and_answer(
     2. Build local context (entity neighborhoods + source chunks)
     3. Build global context (community summaries)
     4. Combine and send to LLM
+    `search_query` is a standalone version of a follow-up question (see graphdb.conversation); retrieval
+    uses it, while `history` (the recent turns, already trimmed to a token budget) goes into the prompt.
     """
     logger.info(f"[RETRIEVE] Query: {query}")
+    search = search_query or query
 
     # Step 1: Extract entities
-    entities = extract_query_entities(query, model)
+    entities = extract_query_entities(search, model)
     logger.info(f"[RETRIEVE] Extracted entities: {entities}")
 
     # Step 2: Local context
@@ -180,7 +200,7 @@ def retrieve_and_answer(
     logger.info(f"[RETRIEVE] Local context: {len(local_ctx)} chars")
 
     # Step 3: Semantic matches (no-op when EMBED_MODEL is unset)
-    vector_ctx = build_vector_context(query, already_shown=local_ctx)
+    vector_ctx = build_vector_context(search, already_shown=local_ctx)
     logger.info(f"[RETRIEVE] Vector context: {len(vector_ctx)} chars")
 
     # Step 4: Global context. With no entity match, "all communities" would be unrelated
@@ -204,11 +224,17 @@ def retrieve_and_answer(
         full_context = "(No relevant information found in the knowledge graph)"
         logger.warning("[RETRIEVE] No context found for query")
 
-    # Truncate if too long for model context window
-    if len(full_context) > 16000:
-        full_context = full_context[:16000] + "\n... (truncated)"
+    # Truncate if too long for model context window. The history takes part of the same budget.
+    limit = max(8000, 16000 - len(history))
+    if len(full_context) > limit:
+        full_context = full_context[:limit] + "\n... (truncated)"
 
-    prompt = ANSWER_PROMPT.format(context=full_context, query=query)
+    if history:
+        understood = f"(Understood as: {search})\n" if search != query else ""
+        prompt = ANSWER_PROMPT_WITH_HISTORY.format(history=history, context=full_context, query=query,
+                                                   understood=understood)
+    else:
+        prompt = ANSWER_PROMPT.format(context=full_context, query=query)
     logger.debug(f"[RETRIEVE] Final prompt: {len(prompt)} chars")
 
     # Step 6: Answer

@@ -1,6 +1,6 @@
 import { CountUp } from './CountUp'
 import { useEffect, useRef, useState } from 'react'
-import { api, type DocumentInfo, type Health, type Stats, type UploadJob } from '../api'
+import { api, type DocumentInfo, type Health, type SessionSummary, type Stats, type UploadJob } from '../api'
 
 const ACCEPT = '.pdf,.txt,.md,.docx,.pptx,.epub,.html,.csv,.xlsx,.json,.ipynb,.png,.jpg,.jpeg,.webp,.wav,.mp3,.m4a,.flac'
 const POLL_MS = 1500
@@ -11,6 +11,11 @@ interface Props {
   stats: Stats | null
   documents: DocumentInfo[]
   onGraphChanged: () => void
+  sessions: SessionSummary[]
+  activeSessionId: string | null
+  onOpenSession: (id: string | null) => void
+  onRenameSession: (id: string, title: string) => void
+  onDeleteSession: (id: string) => void
 }
 
 function elapsed(job: UploadJob): string {
@@ -24,7 +29,89 @@ function extension(name: string): string {
   return dot > 0 ? name.slice(dot + 1, dot + 5) : 'file'
 }
 
-export function Sidebar({ health, healthError, stats, documents, onGraphChanged }: Props) {
+const DAY = 86400
+
+/** Today / Yesterday / Earlier, by the chat's last activity. */
+function groupSessions(sessions: SessionSummary[]): [string, SessionSummary[]][] {
+  const startOfToday = new Date().setHours(0, 0, 0, 0) / 1000
+  const groups: Record<string, SessionSummary[]> = { Today: [], Yesterday: [], Earlier: [] }
+  for (const s of sessions) {
+    const key = s.updated_at >= startOfToday ? 'Today' : s.updated_at >= startOfToday - DAY ? 'Yesterday' : 'Earlier'
+    groups[key].push(s)
+  }
+  return Object.entries(groups).filter(([, list]) => list.length > 0)
+}
+
+function Chats({ sessions, activeSessionId, onOpenSession, onRenameSession, onDeleteSession }: Pick<
+  Props,
+  'sessions' | 'activeSessionId' | 'onOpenSession' | 'onRenameSession' | 'onDeleteSession'
+>) {
+  const [filter, setFilter] = useState('')
+  const shown = filter.trim() ? sessions.filter((s) => s.title.toLowerCase().includes(filter.trim().toLowerCase())) : sessions
+  return (
+    <section aria-label="Chats">
+      <div className="section-head">
+        <h2 className="section-title">Chats</h2>
+        <button className="new-chat" onClick={() => onOpenSession(null)}>
+          + New chat
+        </button>
+      </div>
+      {sessions.length > 5 && (
+        <input className="chat-filter" type="search" placeholder="Search chats…" aria-label="Search chats" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      )}
+      {sessions.length === 0 ? (
+        <p className="empty-note">Your conversations will be saved here.</p>
+      ) : (
+        <div className="chat-list">
+          {groupSessions(shown).map(([label, list]) => (
+            <div key={label}>
+              <div className="chat-group">{label}</div>
+              {list.map((s) => (
+                <div key={s.id} className={`chat-item${s.id === activeSessionId ? ' active' : ''}`}>
+                  <button className="chat-open" onClick={() => onOpenSession(s.id)} title={s.title}>
+                    {s.title}
+                  </button>
+                  <button
+                    className="icon-btn"
+                    aria-label={`Rename ${s.title}`}
+                    onClick={() => {
+                      const title = window.prompt('Rename chat', s.title)
+                      if (title?.trim()) onRenameSession(s.id, title.trim())
+                    }}
+                  >
+                    ✎
+                  </button>
+                  <button
+                    className="icon-btn"
+                    aria-label={`Delete ${s.title}`}
+                    onClick={() => {
+                      if (window.confirm(`Delete "${s.title}"? This cannot be undone.`)) onDeleteSession(s.id)
+                    }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export function Sidebar({
+  health,
+  healthError,
+  stats,
+  documents,
+  onGraphChanged,
+  sessions,
+  activeSessionId,
+  onOpenSession,
+  onRenameSession,
+  onDeleteSession,
+}: Props) {
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -36,6 +123,14 @@ export function Sidebar({ health, healthError, stats, documents, onGraphChanged 
           <p>Offline GraphRAG over your files</p>
         </div>
       </div>
+
+      <Chats
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        onOpenSession={onOpenSession}
+        onRenameSession={onRenameSession}
+        onDeleteSession={onDeleteSession}
+      />
 
       <section aria-label="Status">
         <h2 className="section-title">Status</h2>
