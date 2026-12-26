@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { api, streamChat } from '../api'
+import { api, streamChat, type AnswerMetrics } from '../api'
+import { AnswerTrace } from './AnswerTrace'
+import { ContextMeter } from './ContextMeter'
 
 interface Message {
   id: string
@@ -9,6 +11,7 @@ interface Message {
   content: string
   status?: 'streaming' | 'done' | 'error' | 'stopped'
   searched?: string // set on a follow-up question: what was actually searched for
+  metrics?: AnswerMetrics // set on a finished answer
 }
 
 const SUGGESTIONS = [
@@ -25,6 +28,14 @@ interface ChatProps {
   onSessionsChanged: () => void
 }
 
+function statsLine(m: AnswerMetrics): string {
+  const bits = [`${m.tokens.prompt.toLocaleString()} in`, `${m.tokens.completion.toLocaleString()} out`]
+  if (m.speed.tokens_per_s) bits.push(`${m.speed.tokens_per_s} tok/s`)
+  if (m.timing.first_token_s) bits.push(`first word ${m.timing.first_token_s.toFixed(1)} s`)
+  if (m.timing.total_s) bits.push(`${m.timing.total_s.toFixed(1)} s total`)
+  return bits.join(' · ')
+}
+
 export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSessionsChanged }: ChatProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
@@ -32,6 +43,8 @@ export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSe
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const streaming = messages.some((m) => m.status === 'streaming')
+  const [openTrace, setOpenTrace] = useState<string | null>(null)
+  const latestMetrics = [...messages].reverse().find((m) => m.metrics)?.metrics
   // The parent remounts this component (new `key`) when the user opens another chat, so the
   // session to load is only the one present at mount. A session we create ourselves is live already.
   const [openedId] = useState(sessionId)
@@ -41,7 +54,7 @@ export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSe
     api
       .session(openedId)
       .then((s) => {
-        if (!cancelled) setMessages(s.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, status: m.status, searched: m.rewritten_query ?? undefined })))
+        if (!cancelled) setMessages(s.messages.map((m) => ({ id: m.id, role: m.role, content: m.content, status: m.status, searched: m.rewritten_query ?? undefined, metrics: m.metrics ?? undefined })))
       })
       .catch(() => {
         if (!cancelled) setMessages([{ id: 'load-error', role: 'assistant', content: 'This chat could not be loaded.', status: 'error' }])
@@ -90,6 +103,7 @@ export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSe
       {
         onToken: (t) => patch(answerId, (m) => ({ content: m.content + t })),
         onRewrite: (q) => patch(questionId, () => ({ searched: q })),
+        onMetrics: (m) => patch(answerId, () => ({ metrics: m })),
         onDone: () => patch(answerId, () => ({ status: 'done' })),
         onError: (msg) => patch(answerId, () => ({ status: 'error', content: msg })),
       },
@@ -148,6 +162,17 @@ export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSe
                     {m.status === 'stopped' && <p className="thinking">Stopped.</p>}
                   </div>
                 )}
+                {m.role === 'assistant' && m.metrics && m.status === 'done' && (
+                  <>
+                    <div className="answer-meta">
+                      <span>{statsLine(m.metrics)}</span>
+                      <button className="linklike" onClick={() => setOpenTrace(openTrace === m.id ? null : m.id)}>
+                        {openTrace === m.id ? 'Hide' : 'How I answered'}
+                      </button>
+                    </div>
+                    {openTrace === m.id && <AnswerTrace metrics={m.metrics} />}
+                  </>
+                )}
               </div>
             ))
           )}
@@ -156,6 +181,7 @@ export function Chat({ disabled, hasDocuments, sessionId, onSessionCreated, onSe
       </div>
 
       <div className="composer">
+        {latestMetrics && <ContextMeter metrics={latestMetrics} />}
         <form
           onSubmit={(e) => {
             e.preventDefault()

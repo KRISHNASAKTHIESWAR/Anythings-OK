@@ -28,6 +28,7 @@ from graphdb.llm import CHAT_MODEL, EXTRACT_MODEL, VISION_MODEL
 from graphdb.model import graphdb
 from graphdb import sessions
 from graphdb.conversation import differs, format_history, recent_turns, rewrite_followup
+from graphdb.metrics import build_metrics
 from graphdb.embeddings import backfill_embeddings, embeddings_enabled
 from graphdb.retriever import retrieve_and_answer
 
@@ -239,7 +240,8 @@ def _sse(event: str, data: Any) -> str:
 @app.post("/api/chat")
 async def chat(request: ChatRequest):
     """Streams `token` events (JSON strings), then `done`, or `error` with a message.
-    A follow-up question also gets one `rewrite` event first: the standalone question that was searched for."""
+    A follow-up question also gets one `rewrite` event first: the standalone question that was searched for.
+    A `metrics` event (tokens, speed, timing, what the answer was built from) comes just before `done`."""
     query = request.query.strip()
     if not query:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
@@ -262,6 +264,7 @@ async def chat(request: ChatRequest):
 
     def produce() -> None:
         parts: list[str] = []
+        t_start = time.time()
         try:
             search_query = query
             if turns:  # a follow-up: make it stand on its own so retrieval can find the right entities
@@ -272,12 +275,28 @@ async def chat(request: ChatRequest):
                     loop.call_soon_threadsafe(queue.put_nowait, ("rewrite", search_query))
                 else:
                     search_query = query
-            for token in retrieve_and_answer(query, model=CHAT_MODEL, stream=True, hops=request.hops,
-                                             history=format_history(turns), search_query=search_query):
+            t_rewritten = time.time()
+            raw: dict = {}
+            stream_tokens = retrieve_and_answer(query, model=CHAT_MODEL, stream=True, hops=request.hops,
+                                                history=format_history(turns), search_query=search_query,
+                                                metrics=raw)
+            t_retrieved = time.time()
+            t_first = None
+            for token in stream_tokens:
+                if t_first is None:
+                    t_first = time.time()
                 parts.append(token)
                 loop.call_soon_threadsafe(queue.put_nowait, ("token", token))
+            t_end = time.time()
+            result = build_metrics(
+                raw.get("llm", {}),
+                {"rewrite_s": (t_rewritten - t_start) if turns else None, "retrieval_s": t_retrieved - t_rewritten,
+                 "first_token_s": (t_first - t_start) if t_first else None, "total_s": t_end - t_start},
+                raw.get("trace", {}), raw.get("parts", {}),
+                searched=search_query if search_query != query else None)
             if answer_id:
-                sessions.finish_message(answer_id, "".join(parts), "done")
+                sessions.finish_message(answer_id, "".join(parts), "done", result)
+            loop.call_soon_threadsafe(queue.put_nowait, ("metrics", result))
             loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
         except Exception as e:  # surfaced to the client as an error event
             logger.error(f"[CHAT] {e}")

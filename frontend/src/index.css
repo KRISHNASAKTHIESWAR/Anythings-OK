@@ -490,6 +490,136 @@ button:disabled {
   line-height: 1.6;
 }
 
+/* per-answer numbers and the "how I answered" panel */
+.answer-meta {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.linklike {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+.linklike:hover {
+  text-decoration: underline;
+}
+.trace {
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  display: grid;
+  gap: 6px;
+}
+.trace p,
+.trace ul {
+  margin: 0;
+}
+.trace ul {
+  padding-left: 18px;
+}
+.trace .score {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  font-weight: 600;
+}
+.trace .src {
+  font-weight: 600;
+}
+.trace-foot {
+  color: var(--muted);
+  font-size: 12px;
+}
+.trace .warn {
+  color: var(--warn);
+}
+
+/* context meter above the composer */
+.meter {
+  position: relative;
+  max-width: 760px;
+  margin: 0 auto 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.meter-line {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.meter-bar {
+  width: 120px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.meter-bar.small {
+  flex: 1;
+  width: auto;
+}
+.meter-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.4s ease;
+}
+.meter-fill.low {
+  background: var(--accent);
+}
+.meter-fill.mid {
+  background: var(--warn);
+}
+.meter-fill.high {
+  background: var(--bad);
+}
+.meter-pop {
+  display: none;
+  position: absolute;
+  right: 0;
+  bottom: 22px;
+  width: 340px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  color: var(--fg);
+  z-index: 5;
+}
+.meter:hover .meter-pop,
+.meter:focus .meter-pop {
+  display: block;
+}
+.meter-title {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+.meter-row {
+  display: grid;
+  grid-template-columns: 130px 1fr 52px;
+  gap: 8px;
+  align-items: center;
+  margin: 3px 0;
+}
+.meter-row span:last-child {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.meter-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+
 /* the standalone question a follow-up was turned into */
 .searched {
   font-size: 12px;

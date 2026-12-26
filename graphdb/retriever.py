@@ -52,7 +52,7 @@ def extract_query_entities(query: str, model: str = CHAT_MODEL) -> List[str]:
 
 # ── Context building ────────────────────────────────────────────────
 
-def build_local_context(entities: List[str], hops: int = 2) -> str:
+def build_local_context(entities: List[str], hops: int = 2, trace: Optional[list] = None) -> str:
     """
     Local search: gather neighborhoods for matched entities.
     Returns formatted context string.
@@ -88,11 +88,15 @@ def build_local_context(entities: List[str], hops: int = 2) -> str:
                     parts.append(f"  [{chunk['source']}] {text}")
 
             context_parts.append("\n".join(parts))
+            if trace is not None:
+                trace.append({"entity": neighborhood["entity"],
+                              "relationships": min(len(neighborhood["relationships"]), 10),
+                              "passages": min(len(neighborhood["chunks"]), 3)})
 
     return "\n\n".join(context_parts) if context_parts else ""
 
 
-def build_global_context(entities: Optional[List[str]] = None) -> str:
+def build_global_context(entities: Optional[List[str]] = None, trace: Optional[list] = None) -> str:
     """
     Global search: gather community summaries.
     If entities provided, get their communities. Otherwise get all.
@@ -115,12 +119,14 @@ def build_global_context(entities: Optional[List[str]] = None) -> str:
 
     parts = ["\n== Knowledge Graph Communities =="]
     for s in summaries[:5]:  # Cap at 5 summaries
+        if trace is not None:
+            trace.append({"id": s["id"], "members": s["member_count"]})
         parts.append(f"[Community {s['id']}, {s['member_count']} entities]: {s['summary']}")
 
     return "\n".join(parts)
 
 
-def build_vector_context(query: str, k: int = 4, already_shown: str = "") -> str:
+def build_vector_context(query: str, k: int = 4, already_shown: str = "", trace: Optional[list] = None) -> str:
     """
     Semantic search: the k chunks closest to the question by embedding similarity.
     Returns "" when embeddings are disabled, unavailable, or nothing new is found.
@@ -134,12 +140,11 @@ def build_vector_context(query: str, k: int = 4, already_shown: str = "") -> str
         return ""
 
     # Drop chunks already shown through the entity path (it cuts chunk text to 300 chars)
-    parts = [
-        f"  [{h['source']}] {h['text'][:600]}"
-        for h in hits
-        if h["text"] and h["text"][:300] not in already_shown
-    ]
-    return "\n".join(parts)
+    shown = [h for h in hits if h["text"] and h["text"][:300] not in already_shown]
+    if trace is not None:
+        trace.extend({"source": h["source"], "score": round(float(h["score"]), 3),
+                      "preview": " ".join(h["text"][:140].split())} for h in shown)
+    return "\n".join(f"  [{h['source']}] {h['text'][:600]}" for h in shown)
 
 
 # ── Main retrieval + answer ─────────────────────────────────────────
@@ -178,6 +183,7 @@ def retrieve_and_answer(
     hops: int = 2,
     history: str = "",
     search_query: Optional[str] = None,
+    metrics: Optional[dict] = None,
 ):
     """
     Full GraphRAG retrieval pipeline:
@@ -187,6 +193,8 @@ def retrieve_and_answer(
     4. Combine and send to LLM
     `search_query` is a standalone version of a follow-up question (see graphdb.conversation); retrieval
     uses it, while `history` (the recent turns, already trimmed to a token budget) goes into the prompt.
+    If a dict is passed as `metrics`, it is filled with what was retrieved (`trace`), the pieces the prompt
+    was built from (`parts`) and, once the streamed answer ends, Ollama's token counters (`llm`).
     """
     logger.info(f"[RETRIEVE] Query: {query}")
     search = search_query or query
@@ -196,11 +204,12 @@ def retrieve_and_answer(
     logger.info(f"[RETRIEVE] Extracted entities: {entities}")
 
     # Step 2: Local context
-    local_ctx = build_local_context(entities, hops=hops)
+    trace = {"entities": entities, "graph": [], "communities": [], "semantic": []}
+    local_ctx = build_local_context(entities, hops=hops, trace=trace["graph"])
     logger.info(f"[RETRIEVE] Local context: {len(local_ctx)} chars")
 
     # Step 3: Semantic matches (no-op when EMBED_MODEL is unset)
-    vector_ctx = build_vector_context(search, already_shown=local_ctx)
+    vector_ctx = build_vector_context(search, already_shown=local_ctx, trace=trace["semantic"])
     logger.info(f"[RETRIEVE] Vector context: {len(vector_ctx)} chars")
 
     # Step 4: Global context. With no entity match, "all communities" would be unrelated
@@ -208,7 +217,7 @@ def retrieve_and_answer(
     if not local_ctx and vector_ctx:
         global_ctx = ""
     else:
-        global_ctx = build_global_context(entities)
+        global_ctx = build_global_context(entities, trace=trace["communities"])
     logger.info(f"[RETRIEVE] Global context: {len(global_ctx)} chars")
 
     # Step 5: Combine
@@ -226,7 +235,8 @@ def retrieve_and_answer(
 
     # Truncate if too long for model context window. The history takes part of the same budget.
     limit = max(8000, 16000 - len(history))
-    if len(full_context) > limit:
+    truncated = len(full_context) > limit
+    if truncated:
         full_context = full_context[:limit] + "\n... (truncated)"
 
     if history:
@@ -237,8 +247,17 @@ def retrieve_and_answer(
         prompt = ANSWER_PROMPT.format(context=full_context, query=query)
     logger.debug(f"[RETRIEVE] Final prompt: {len(prompt)} chars")
 
+    llm_stats: dict = {}
+    if metrics is not None:
+        trace.update({"context_chars": len(full_context), "truncated": truncated})
+        metrics.update({
+            "trace": trace, "llm": llm_stats,
+            "parts": {"question": query, "history": history, "graph": local_ctx, "semantic": vector_ctx,
+                      "communities": global_ctx, "prompt": prompt},
+        })
+
     # Step 6: Answer
     if stream:
-        return chat_stream(model, prompt, think=CHAT_THINK)
+        return chat_stream(model, prompt, think=CHAT_THINK, stats=llm_stats)
     else:
         return chat(model, prompt, temperature=0.1, think=CHAT_THINK)
